@@ -145,3 +145,183 @@
     -fx-font-size: 11px;
     -fx-wrap-text: true;
 }
+
+/* ===== ComboBox ===== */
+.combo-box-base {
+    -fx-background-color: #1e1e3a;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+}
+.combo-box-base .list-cell {
+    -fx-background-color: transparent;
+    -fx-text-fill: #d0c5a8;
+    -fx-font-family: "Georgia", serif;
+    -fx-font-size: 13px;
+}
+.combo-box-base:hover {
+    -fx-background-color: #2d2d5a;
+}
+.combo-box-base .arrow-button {
+    -fx-background-color: #2d1b00;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 0 0 0 1;
+}
+.combo-box-base .arrow {
+    -fx-background-color: #c9a84c;
+}
+.combo-box-popup .list-view {
+    -fx-background-color: #1e1e3a;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+}
+.combo-box-popup .list-cell {
+    -fx-background-color: #1e1e3a;
+    -fx-text-fill: #d0c5a8;
+    -fx-padding: 5 10 5 10;
+    -fx-font-family: "Georgia", serif;
+    -fx-font-size: 13px;
+}
+.combo-box-popup .list-cell:hover,
+.combo-box-popup .list-cell:filled:hover {
+    -fx-background-color: #2d2d5a;
+    -fx-text-fill: #c9a84c;
+}
+.combo-box-popup .list-cell:selected,
+.combo-box-popup .list-cell:filled:selected {
+    -fx-background-color: #2d1b00;
+    -fx-text-fill: #c9a84c;
+}
+
+/* ===== TreeView ===== */
+.tree-view {
+    -fx-background-color: #0f0f1e;
+    -fx-border-color: #3a3a5a;
+    -fx-border-width: 1px;
+}
+.tree-cell {
+    -fx-background-color: #0f0f1e;
+    -fx-text-fill: #d0c5a8;
+    -fx-padding: 4 8 4 8;
+    -fx-font-family: "Georgia", serif;
+    -fx-font-size: 12px;
+}
+.tree-cell:hover {
+    -fx-background-color: #1e1e3a;
+    -fx-text-fill: #e8d8b0;
+}
+.tree-cell:selected {
+    -fx-background-color: #2d1b00;
+    -fx-text-fill: #c9a84c;
+}
+.tree-cell .arrow {
+    -fx-background-color: #c9a84c;
+}
+
+/* ===== Alert / Dialog ===== */
+.dialog-pane {
+    -fx-background-color: #1a1a2e;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+    -fx-font-family: "Georgia", serif;
+}
+.dialog-pane .header-panel {
+    -fx-background-color: #12122a;
+}
+.dialog-pane .header-panel .label {
+    -fx-text-fill: #c9a84c;
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-font-family: "Georgia", serif;
+}
+.dialog-pane > .content.label {
+    -fx-text-fill: #d0c5a8;
+    -fx-font-family: "Georgia", serif;
+    -fx-font-size: 13px;
+}
+.dialog-pane .button-bar .button {
+    -fx-background-color: #2d1b00;
+    -fx-text-fill: #c9a84c;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-font-family: "Georgia", serif;
+    -fx-cursor: hand;
+}
+.dialog-pane .button-bar .button:hover {
+    -fx-background-color: #4a2f00;
+    -fx-text-fill: #e8c46a;
+}
+.dialog-pane .text-field {
+    -fx-background-color: #0f0f1e;
+    -fx-text-fill: #e0d5c0;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+    -fx-border-radius: 3px;
+    -fx-background-radius: 3px;
+    -fx-font-family: "Georgia", serif;
+}
+
+/* ===== ScrollPane viewport ===== */
+.scroll-pane {
+    -fx-background-color: #1a1a2e;
+    -fx-background: #1a1a2e;
+}
+.scroll-pane .viewport {
+    -fx-background-color: #1a1a2e;
+}
+.scroll-pane > .corner {
+    -fx-background-color: #1a1a2e;
+}
+.scroll-bar {
+    -fx-background-color: #0f0f1e;
+}
+.scroll-bar .thumb {
+    -fx-background-color: #3a3a5a;
+    -fx-background-radius: 3px;
+}
+.scroll-bar .thumb:hover {
+    -fx-background-color: #c9a84c;
+}
+.scroll-bar .increment-button,
+.scroll-bar .decrement-button {
+    -fx-background-color: #1a1a2e;
+}
+.scroll-bar .increment-arrow,
+.scroll-bar .decrement-arrow {
+    -fx-background-color: #c9a84c;
+}
+
+/* ===== SplitPane ===== */
+.split-pane {
+    -fx-background-color: #1a1a2e;
+    -fx-padding: 0;
+}
+.split-pane-divider {
+    -fx-background-color: #3a3a5a;
+    -fx-padding: 0 1 0 1;
+}
+
+/* ===== Separator ===== */
+.separator .line {
+    -fx-border-color: #3a3a5a;
+    -fx-border-width: 1px 0 0 0;
+}
+
+/* ===== CheckBox ===== */
+.check-box .box {
+    -fx-background-color: #0f0f1e;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1px;
+    -fx-border-radius: 2px;
+}
+.check-box .mark {
+    -fx-background-color: #c9a84c;
+}
+.check-box {
+    -fx-text-fill: #d0c5a8;
+    -fx-font-family: "Georgia", serif;
+    -fx-font-size: 13px;
+}

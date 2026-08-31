@@ -69,6 +69,7 @@ public class GameMap implements Printable {
             throw new IllegalArgumentException("Map width must be between " + MIN_DIMENSION + " and " + MAX_DIMENSION + " but was " + width);
         }
         this.width = width;
+        rebuildGridIfReady();
     }
 
     public int getHeight() {
@@ -80,6 +81,15 @@ public class GameMap implements Printable {
             throw new IllegalArgumentException("Map height must be between " + MIN_DIMENSION + " and " + MAX_DIMENSION + " but was " + height);
         }
         this.height = height;
+        rebuildGridIfReady();
+    }
+
+    /** Rebuilds the grid whenever both width and height are valid but the grid is empty/stale. */
+    public void rebuildGridIfReady() {
+        if (width >= MIN_DIMENSION && height >= MIN_DIMENSION
+                && (grid == null || grid.isEmpty())) {
+            grid = buildGrid(width, height);
+        }
     }
 
     public List<List<GridCell>> getGrid() {
@@ -94,6 +104,7 @@ public class GameMap implements Printable {
     public void setLayers(List<MapLayer> layers) { this.layers = layers != null ? layers : new ArrayList<>(); }
 
     public GridCell getCell(int x, int y) {
+        if (grid == null || grid.isEmpty()) rebuildGridIfReady();
         requireInBounds(x, y);
         return grid.get(y).get(x);
     }

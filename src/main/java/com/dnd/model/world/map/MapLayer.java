@@ -1,6 +1,10 @@
 package com.dnd.model.world.map;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class MapLayer {
+    // --- Existing fields (backward compat) ---
     private String id;
     private String label;
     private String imagePath;
@@ -10,6 +14,21 @@ public class MapLayer {
     private double height = 10;
     private int zOrder = 0;
 
+    // --- New fields ---
+    private String shapeType = "RECT";
+    private String fillColor;
+    private double px = 0;
+    private double py = 0;
+    private double pw = 0;
+    private double ph = 0;
+    private List<Double> points = new ArrayList<>();
+    private List<Double> strokePoints = new ArrayList<>();
+    private double opacity = 1.0;
+    private List<MapLayer> children = new ArrayList<>();
+    private boolean finalized = false;
+    private String tokenEntityId;
+    private String tokenEntityType;
+
     public MapLayer() {}
     public MapLayer(String id, String label, String imagePath,
                     double x, double y, double width, double height, int zOrder) {
@@ -18,6 +37,7 @@ public class MapLayer {
         this.zOrder = zOrder;
     }
 
+    // --- Existing getters/setters ---
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public String getLabel() { return label; }
@@ -34,4 +54,32 @@ public class MapLayer {
     public void setHeight(double height) { this.height = height; }
     public int getZOrder() { return zOrder; }
     public void setZOrder(int zOrder) { this.zOrder = zOrder; }
+
+    // --- New getters/setters ---
+    public String getShapeType() { return shapeType; }
+    public void setShapeType(String shapeType) { this.shapeType = shapeType; }
+    public String getFillColor() { return fillColor; }
+    public void setFillColor(String fillColor) { this.fillColor = fillColor; }
+    public double getPx() { return px; }
+    public void setPx(double px) { this.px = px; }
+    public double getPy() { return py; }
+    public void setPy(double py) { this.py = py; }
+    public double getPw() { return pw; }
+    public void setPw(double pw) { this.pw = pw; }
+    public double getPh() { return ph; }
+    public void setPh(double ph) { this.ph = ph; }
+    public List<Double> getPoints() { return points; }
+    public void setPoints(List<Double> points) { this.points = points; }
+    public List<Double> getStrokePoints() { return strokePoints; }
+    public void setStrokePoints(List<Double> strokePoints) { this.strokePoints = strokePoints; }
+    public double getOpacity() { return opacity; }
+    public void setOpacity(double opacity) { this.opacity = opacity; }
+    public List<MapLayer> getChildren() { return children; }
+    public void setChildren(List<MapLayer> children) { this.children = children; }
+    public boolean isFinalized() { return finalized; }
+    public void setFinalized(boolean finalized) { this.finalized = finalized; }
+    public String getTokenEntityId() { return tokenEntityId; }
+    public void setTokenEntityId(String tokenEntityId) { this.tokenEntityId = tokenEntityId; }
+    public String getTokenEntityType() { return tokenEntityType; }
+    public void setTokenEntityType(String tokenEntityType) { this.tokenEntityType = tokenEntityType; }
 }

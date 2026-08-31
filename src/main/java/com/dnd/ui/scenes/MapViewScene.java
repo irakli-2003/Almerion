@@ -34,6 +34,11 @@ public class MapViewScene extends BaseScene {
             return wrapInScene(root);
         }
 
+        // Guard: if grid was deserialized empty, rebuild it
+        if ((map.getGrid() == null || map.getGrid().isEmpty()) && map.getWidth() > 0 && map.getHeight() > 0) {
+            map.rebuildGridIfReady();
+        }
+
         Label titleLabel = title("Map: " + map.getName());
         HBox header = new HBox(12, titleLabel);
         header.setPadding(new Insets(10, 20, 0, 20));
@@ -85,12 +90,54 @@ public class MapViewScene extends BaseScene {
                 .sorted(Comparator.comparingInt(MapLayer::getZOrder))
                 .toList();
             for (MapLayer layer : sorted) {
+                double lx = layer.getPw() > 0 ? layer.getPx() : layer.getX() * CELL_SIZE;
+                double ly = layer.getPw() > 0 ? layer.getPy() : layer.getY() * CELL_SIZE;
+                double lw = layer.getPw() > 0 ? layer.getPw() : layer.getWidth() * CELL_SIZE;
+                double lh = layer.getPh() > 0 ? layer.getPh() : layer.getHeight() * CELL_SIZE;
                 if (layer.getImagePath() != null && uiSession.campaignRoot() != null) {
                     Image img = ImageStore.load(uiSession.campaignRoot(), layer.getImagePath());
-                    if (img != null) {
-                        gc.drawImage(img,
-                            layer.getX() * CELL_SIZE, layer.getY() * CELL_SIZE,
-                            layer.getWidth() * CELL_SIZE, layer.getHeight() * CELL_SIZE);
+                    if (img != null) gc.drawImage(img, lx, ly, lw, lh);
+                } else if (layer.getFillColor() != null) {
+                    gc.setGlobalAlpha(layer.getOpacity());
+                    gc.setFill(Color.web(layer.getFillColor()));
+                    String st = layer.getShapeType() != null ? layer.getShapeType() : "RECT";
+                    switch (st) {
+                        case "CIRCLE" -> gc.fillOval(lx, ly, lw, lh);
+                        case "TRIANGLE" -> {
+                            if (layer.getPoints() != null && layer.getPoints().size() >= 6) {
+                                double[] xs = {lx+layer.getPoints().get(0), lx+layer.getPoints().get(2), lx+layer.getPoints().get(4)};
+                                double[] ys = {ly+layer.getPoints().get(1), ly+layer.getPoints().get(3), ly+layer.getPoints().get(5)};
+                                gc.fillPolygon(xs, ys, 3);
+                            }
+                        }
+                        case "LINE" -> {
+                            gc.setStroke(Color.web(layer.getFillColor())); gc.setLineWidth(3);
+                            if (layer.getPoints() != null && layer.getPoints().size() >= 4)
+                                gc.strokeLine(lx+layer.getPoints().get(0), ly+layer.getPoints().get(1), lx+layer.getPoints().get(2), ly+layer.getPoints().get(3));
+                        }
+                        case "PENCIL" -> {
+                            if (layer.getStrokePoints() != null && layer.getStrokePoints().size() >= 4) {
+                                gc.setStroke(Color.web(layer.getFillColor())); gc.setLineWidth(2);
+                                gc.beginPath(); gc.moveTo(lx+layer.getStrokePoints().get(0), ly+layer.getStrokePoints().get(1));
+                                for (int i = 2; i < layer.getStrokePoints().size()-1; i+=2)
+                                    gc.lineTo(lx+layer.getStrokePoints().get(i), ly+layer.getStrokePoints().get(i+1));
+                                gc.stroke();
+                            }
+                        }
+                        default -> gc.fillRect(lx, ly, lw, lh);
+                    }
+                    gc.setGlobalAlpha(1.0);
+                }
+                if (layer.getChildren() != null) {
+                    for (MapLayer child : layer.getChildren()) {
+                        double cx2 = child.getPw() > 0 ? child.getPx() : child.getX() * CELL_SIZE;
+                        double cy2 = child.getPw() > 0 ? child.getPy() : child.getY() * CELL_SIZE;
+                        double cw2 = child.getPw() > 0 ? child.getPw() : child.getWidth() * CELL_SIZE;
+                        double ch2 = child.getPh() > 0 ? child.getPh() : child.getHeight() * CELL_SIZE;
+                        if (child.getFillColor() != null) {
+                            gc.setFill(Color.web(child.getFillColor()));
+                            gc.fillRect(cx2, cy2, cw2, ch2);
+                        }
                     }
                 }
             }

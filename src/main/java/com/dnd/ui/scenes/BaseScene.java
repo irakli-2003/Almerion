@@ -5,6 +5,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
@@ -12,7 +13,7 @@ import javafx.scene.layout.*;
 
 public abstract class BaseScene {
     protected final UiSession uiSession;
-    private static final String CSS_PATH = "/com/dnd/ui/styles/dnd-theme.css";
+    protected static final String CSS_PATH = "/com/dnd/ui/styles/dnd-theme.css";
 
     protected BaseScene(UiSession uiSession) {
         this.uiSession = uiSession;
@@ -63,6 +64,13 @@ public abstract class BaseScene {
         b.getStyleClass().add("danger-button");
         b.setOnAction(e -> action.run());
         return b;
+    }
+
+    protected Alert styledAlert(Alert.AlertType type, String content) {
+        Alert alert = new Alert(type, content);
+        alert.getDialogPane().getStylesheets().add(
+            getClass().getResource(CSS_PATH).toExternalForm());
+        return alert;
     }
 
     protected TextField textField(String prompt) {

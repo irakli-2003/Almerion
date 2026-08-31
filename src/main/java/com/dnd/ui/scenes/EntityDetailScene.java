@@ -29,10 +29,11 @@ public class EntityDetailScene extends BaseScene {
 
         ScrollPane scroll = new ScrollPane();
         scroll.setFitToWidth(true);
-        scroll.setStyle("-fx-background-color: #1a1a2e;");
+        scroll.setStyle("-fx-background-color: #1a1a2e; -fx-background: #1a1a2e;");
 
         VBox content = new VBox(16);
         content.setPadding(new Insets(20, 60, 40, 60));
+        content.setStyle("-fx-background-color: #1a1a2e;");
 
         String catLabel = cat != null ? cat.name() : "";
         content.getChildren().add(title(isNew ? "New " + catLabel : "Edit " + catLabel));
@@ -65,7 +66,7 @@ public class EntityDetailScene extends BaseScene {
                     newImagePath[0] = relative;
                     imageView.setImage(ImageStore.load(uiSession.campaignRoot(), relative));
                 } catch (Exception ex) {
-                    new Alert(Alert.AlertType.ERROR, "Failed to upload: " + ex.getMessage()).showAndWait();
+                    styledAlert(Alert.AlertType.ERROR, "Failed to upload: " + ex.getMessage()).showAndWait();
                 }
             }
         });

@@ -1,6 +1,7 @@
 package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.CampaignFileLimit;
 import com.dnd.model.character.CharacterClass;
 import com.dnd.model.character.CharacterRace;
 import com.dnd.model.character.ClassFeature;
@@ -39,6 +40,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -698,6 +700,12 @@ public class CharacterCreationWizard extends BaseScene {
             FileChooser fc = ImageFolders.imageChooser("Select Portrait");
             File chosen = fc.showOpenDialog(stage);
             if (chosen != null) {
+                try {
+                    CampaignFileLimit.check(chosen.toPath());
+                } catch (IOException e) {
+                    showError("Couldn't add the portrait", e);
+                    return;
+                }
                 portraitFile = chosen;
                 portraitName.setText(chosen.getName());
                 preview.setImage(new javafx.scene.image.Image(chosen.toURI().toString()));

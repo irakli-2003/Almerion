@@ -1,6 +1,7 @@
 package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.CampaignFileLimit;
 import com.dnd.model.world.map.*;
 import com.dnd.ui.*;
 import javafx.collections.ListChangeListener;
@@ -21,6 +22,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.*;
 
 public class MapEditorScene extends BaseScene {
@@ -835,6 +837,12 @@ public class MapEditorScene extends BaseScene {
             FileChooser fc = ImageFolders.imageChooser("Select Layer Image");
             File chosen = fc.showOpenDialog(dialogStage);
             if (chosen != null) {
+                try {
+                    CampaignFileLimit.check(chosen.toPath());
+                } catch (IOException e) {
+                    showError("Couldn't add the map image", e);
+                    return;
+                }
                 chosenFile[0] = chosen;
                 fileLabel.setText(chosen.getName());
                 if (labelField.getText() == null || labelField.getText().isBlank()) {

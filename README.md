@@ -318,8 +318,12 @@ To stop syncing a campaign, use **Sync with GitHub… → Stop Syncing**. **Unli
 GitHub sign-in from this computer. Your sign-in is stored only on this computer (encrypted for
 your Windows user) and is never put into a campaign folder.
 
-**Large music, images and other files:** files larger than **100 MiB** stay in your campaign
-folder but are excluded before Git staging/upload. A small checksummed manifest syncs instead.
+**File size limit:** Almerion accepts up to **100 MiB per file** when adding campaign assets,
+regardless of file type. This also applies to audio downloaded from links.
+
+**Existing oversized files:** files larger than **100 MiB** already on disk (including those
+restored from a complete campaign export) stay in your campaign folder but are excluded before
+Git staging/upload. A small checksummed manifest syncs instead.
 After syncing, Almerion lists files that were not uploaded, or are missing/different on this
 device. Choose **Ignore and Continue** to leave them alone, or **Copy Files to Folder…** to
 create one new transfer folder in a location you choose (Desktop by default). Keep that folder's

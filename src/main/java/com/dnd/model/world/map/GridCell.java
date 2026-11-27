@@ -2,6 +2,7 @@ package com.dnd.model.world.map;
 
 import com.dnd.model.combat.Effect;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +14,8 @@ import java.util.List;
  */
 public class GridCell {
     private boolean passable = true;
+    /** Null means sight has not been classified; it is not transparent. */
+    private Boolean sightBlocking;
     private TerrainType terrain = TerrainType.NORMAL;
     private Effect effect;
     private List<MapObject> occupants = new ArrayList<>();
@@ -30,6 +33,15 @@ public class GridCell {
 
     public void setPassable(boolean passable) {
         this.passable = passable;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Boolean getSightBlocking() {
+        return sightBlocking;
+    }
+
+    public void setSightBlocking(Boolean sightBlocking) {
+        this.sightBlocking = sightBlocking;
     }
 
     public TerrainType getTerrain() {

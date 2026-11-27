@@ -3,6 +3,8 @@ package com.dnd.data;
 import com.dnd.data.dto.MapCatalog;
 import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.Position;
+import com.dnd.model.world.map.PlayerToken;
+import com.dnd.model.world.map.CharacterVisibility;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -16,6 +18,28 @@ public class MapRepositoryTest {
 
     private MapRepository repo() {
         return new CampaignRepositories(temp.getRoot().toPath()).maps();
+    }
+
+    @Test
+    public void sightClassificationRoundTripsAndLegacyCellsStayUnknown() throws Exception {
+        MapRepository maps = repo();
+        GameMap map = new GameMap("visibility", "Visibility", 3, 1);
+        map.getCell(0, 0).setSightBlocking(false);
+        map.getCell(1, 0).setSightBlocking(true);
+        PlayerToken player = new PlayerToken();
+        player.setInstanceId("player");
+        map.placeObject(player, 0, 0);
+        maps.add(map);
+        GameMap loaded = maps.getById("visibility");
+        PlayerToken loadedPlayer = (PlayerToken) loaded.getCell(0, 0).getOccupants().get(0);
+        assertEquals(Boolean.FALSE, loaded.getCell(0, 0).getSightBlocking());
+        assertEquals(Boolean.TRUE, loaded.getCell(1, 0).getSightBlocking());
+        assertNull(loaded.getCell(2, 0).getSightBlocking());
+        assertEquals(java.util.Set.of(new CharacterVisibility.Cell(0, 0), new CharacterVisibility.Cell(1, 0)),
+            CharacterVisibility.calculate("scene", loaded, loadedPlayer, 2, CharacterVisibility.Overrides.none()).visible());
+
+        var old = JsonMappers.create().readTree("{\"passable\":true}");
+        assertNull(JsonMappers.create().treeToValue(old, com.dnd.model.world.map.GridCell.class).getSightBlocking());
     }
 
     @Test

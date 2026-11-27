@@ -866,6 +866,11 @@ Open **Maps** in Worldbuilding and click **View / Edit**.
 - **Draw & Paint:** shapes and painted areas.
 - **Tokens:** place creatures, or **Remove Selected Token**.
 - Mark cells as impassable (walls, furniture, deep water). They show as black.
+- **Sight Classification:** select this GM setup tool, choose **Unclassified**,
+  **Transparent**, or **Opaque**, then click or drag over cells. The temporary
+  overlay marks them `?`, `T`, or `O`. Unclassified cells block sight and remain
+  hidden in the visibility calculation; classification is independent of
+  passability. This does not enable player fog or hide the projector map.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
 

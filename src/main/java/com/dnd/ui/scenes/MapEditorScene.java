@@ -32,7 +32,15 @@ public class MapEditorScene extends BaseScene {
     private static final double HANDLE = 8.0;
 
     /** Active canvas interaction mode, selected via the "Draw Tools" toggle buttons. */
-    private enum Tool { SELECT, PEN, LINE, RECT, OVAL, ERASER, PASSABLE, TERRAIN }
+    private enum Tool { SELECT, PEN, LINE, RECT, OVAL, ERASER, PASSABLE, TERRAIN, SIGHT }
+
+    private enum SightBrush {
+        UNCLASSIFIED("Unclassified", null), TRANSPARENT("Transparent", false), OPAQUE("Opaque", true);
+        final String label;
+        final Boolean blocking;
+        SightBrush(String label, Boolean blocking) { this.label = label; this.blocking = blocking; }
+        @Override public String toString() { return label; }
+    }
 
     /** Lightweight display node for the "Map Objects" tree; key is a type-prefixed reference
      *  ("layer:<id>", "drawing:<id>", "group:<id>") resolved against the GameMap's lists. */
@@ -75,6 +83,9 @@ public class MapEditorScene extends BaseScene {
     private Tool currentTool = Tool.SELECT;
     /** Terrain painted by the TERRAIN tool; NORMAL erases back to ordinary ground. */
     private TerrainType brushTerrain = TerrainType.DIFFICULT;
+    private SightBrush sightBrush = SightBrush.UNCLASSIFIED;
+    private boolean sightStrokeActive;
+    private double sightLastX, sightLastY;
     private Color drawColor = Color.web("#c9a84c");
     private boolean drawFilled = false;
     private double drawLineWidth = 2.0;
@@ -575,6 +586,8 @@ public class MapEditorScene extends BaseScene {
         ToggleButton eraserBtn = toolToggle("Eraser", toolGroup);
         ToggleButton passableBtn = toolToggle("Passable Toggle", toolGroup);
         ToggleButton terrainBtn = toolToggle("Terrain", toolGroup);
+        ToggleButton sightBtn = toolToggle("Sight Classification", toolGroup);
+        sightBtn.setId("sight-classification-tool");
         selectBtn.setSelected(true);
 
         toolGroup.selectedToggleProperty().addListener((obs, old, sel) -> {
@@ -587,8 +600,10 @@ public class MapEditorScene extends BaseScene {
             else if (sel == eraserBtn) currentTool = Tool.ERASER;
             else if (sel == passableBtn) currentTool = Tool.PASSABLE;
             else if (sel == terrainBtn) currentTool = Tool.TERRAIN;
+            else if (sel == sightBtn) currentTool = Tool.SIGHT;
             penPoints.clear();
             shapeDrawing = false;
+            sightStrokeActive = false;
             renderCanvas();
         });
 
@@ -605,6 +620,20 @@ public class MapEditorScene extends BaseScene {
         });
         HBox terrainRow = new HBox(6, body("Terrain brush:"), terrainBox);
         terrainRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+
+        ChoiceBox<SightBrush> sightBox = new ChoiceBox<>();
+        sightBox.setId("sight-classification-brush");
+        sightBox.getItems().setAll(SightBrush.values());
+        sightBox.setValue(sightBrush);
+        sightBox.disableProperty().bind(sightBtn.selectedProperty().not());
+        sightBox.valueProperty().addListener((obs, old, val) -> {
+            if (val != null) sightBrush = val;
+        });
+        Label sightHint = hintLabel("Click or drag to classify. T = transparent, O = opaque, ? = unclassified. "
+            + "Unclassified blocks sight and stays hidden. Sight is independent of passability. "
+            + "This editor overlay does not hide the map from players. Save Map to keep changes.");
+        sightHint.visibleProperty().bind(sightBtn.selectedProperty());
+        sightHint.managedProperty().bind(sightHint.visibleProperty());
 
         ColorPicker colorPicker = new ColorPicker(drawColor);
         colorPicker.setMaxWidth(Double.MAX_VALUE);
@@ -646,6 +675,7 @@ public class MapEditorScene extends BaseScene {
             subLabel("Pointer"), selectRow,
             subLabel("Shapes"), shapeRow,
             subLabel("Ground"), groundRow, terrainRow,
+            subLabel("Sight (GM setup only)"), sightBtn, sightBox, sightHint,
             subLabel("Style (new shapes / selected object)"), colorPicker, filledCheck, widthRow, opacityRow,
             hint);
         return box;
@@ -983,6 +1013,7 @@ public class MapEditorScene extends BaseScene {
                 case ERASER -> eraseAt(mx, my);
                 case PASSABLE -> togglePassableAt(mx, my);
                 case TERRAIN -> paintTerrainAt(mx, my);
+                case SIGHT -> { sightStrokeActive = false; paintSightAt(mx, my); }
                 case SELECT -> {
                     int tcx = (int) (mx / CELL_SIZE);
                     int tcy = (int) (my / CELL_SIZE);
@@ -1025,6 +1056,7 @@ public class MapEditorScene extends BaseScene {
             switch (currentTool) {
                 case PEN -> { penPoints.add(new double[]{e.getX(), e.getY()}); renderCanvas(); }
                 case TERRAIN -> paintTerrainAt(e.getX(), e.getY());
+                case SIGHT -> paintSightAt(e.getX(), e.getY());
                 case LINE, RECT, OVAL -> { shapeCurX = e.getX(); shapeCurY = e.getY(); renderCanvas(); }
                 case SELECT -> {
                     if (draggingPin) break;
@@ -1049,6 +1081,7 @@ public class MapEditorScene extends BaseScene {
 
         canvas.setOnMouseReleased(e -> {
             if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            sightStrokeActive = false;
             switch (currentTool) {
                 case PEN -> {
                     if (penPoints.size() > 1) { commitDrawing(Drawing.Type.FREEHAND, new ArrayList<>(penPoints)); refreshObjectsTree(); }
@@ -1231,6 +1264,46 @@ public class MapEditorScene extends BaseScene {
         if (cell.getTerrain() == brushTerrain) return;
         cell.setTerrain(brushTerrain);
         renderCanvas();
+    }
+
+    private void paintSightAt(double px, double py) {
+        if (!(px >= 0 && py >= 0 && px < map.getWidth() * CELL_SIZE && py < map.getHeight() * CELL_SIZE)) {
+            sightStrokeActive = false;
+            return;
+        }
+        double startX = sightStrokeActive ? sightLastX : px;
+        double startY = sightStrokeActive ? sightLastY : py;
+        sightStrokeActive = true;
+        sightLastX = px;
+        sightLastY = py;
+        int x = (int) (startX / CELL_SIZE), y = (int) (startY / CELL_SIZE);
+        int endX = (int) (px / CELL_SIZE), endY = (int) (py / CELL_SIZE);
+        double dx = px - startX, dy = py - startY;
+        int stepX = Double.compare(dx, 0), stepY = Double.compare(dy, 0);
+        double nextX = stepX == 0 ? Double.POSITIVE_INFINITY
+            : ((stepX > 0 ? (x + 1) * CELL_SIZE : x * CELL_SIZE) - startX) / dx;
+        double nextY = stepY == 0 ? Double.POSITIVE_INFINITY
+            : ((stepY > 0 ? (y + 1) * CELL_SIZE : y * CELL_SIZE) - startY) / dy;
+        double deltaX = stepX == 0 ? Double.POSITIVE_INFINITY : CELL_SIZE / Math.abs(dx);
+        double deltaY = stepY == 0 ? Double.POSITIVE_INFINITY : CELL_SIZE / Math.abs(dy);
+        boolean changed = false;
+        // Walk each cell crossed between mouse events; corner-only neighbors are not painted.
+        while (true) {
+            GridCell cell = map.getCell(x, y);
+            if (!Objects.equals(cell.getSightBlocking(), sightBrush.blocking)) {
+                cell.setSightBlocking(sightBrush.blocking);
+                changed = true;
+            }
+            if (x == endX && y == endY) break;
+            if (x == endX) nextX = Double.POSITIVE_INFINITY;
+            if (y == endY) nextY = Double.POSITIVE_INFINITY;
+            if (nextX == nextY) {
+                x += stepX; y += stepY;
+                nextX += deltaX; nextY += deltaY;
+            } else if (nextX < nextY) { x += stepX; nextX += deltaX; }
+            else { y += stepY; nextY += deltaY; }
+        }
+        if (changed) renderCanvas();
     }
 
     private void setupCanvasDragAndDrop() {
@@ -1583,6 +1656,28 @@ public class MapEditorScene extends BaseScene {
             };
             for (double[] c : corners) gc.fillRect(c[0] - hs / 2, c[1] - hs / 2, hs, hs);
         }
+        if (currentTool == Tool.SIGHT) renderSightOverlay(gc);
+    }
+
+    private void renderSightOverlay(GraphicsContext gc) {
+        gc.save();
+        gc.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+        gc.setFont(javafx.scene.text.Font.font(13));
+        for (int y = 0; y < map.getHeight(); y++) {
+            for (int x = 0; x < map.getWidth(); x++) {
+                Boolean blocking = map.getCell(x, y).getSightBlocking();
+                gc.setFill(blocking == null ? Color.web("#c58c0080")
+                    : blocking ? Color.web("#d43a3a80") : Color.web("#1682b880"));
+                double left = x * CELL_SIZE, top = y * CELL_SIZE;
+                gc.fillRect(left, top, CELL_SIZE, CELL_SIZE);
+                gc.setFill(Color.web("#101010"));
+                gc.fillRect(left + 2, top + 2, 17, 17);
+                gc.setFill(Color.WHITE);
+                gc.fillText(blocking == null ? "?" : blocking ? "O" : "T", left + 10.5, top + 10.5);
+            }
+        }
+        gc.restore();
     }
 
     private void renderDrawing(GraphicsContext gc, Drawing d) {

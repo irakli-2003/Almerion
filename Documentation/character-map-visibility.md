@@ -2,13 +2,14 @@
 
 ## Status and next steps
 
-1. **Foundation implemented:** classify sight per grid cell, calculate a separate
-   current view for a placed player token, apply per-view GM overrides, and
-   compare views as coordinate deltas. Classification survives map JSON saves.
-2. **Still needed:** a GM editor for sight classification, per-character sight
-   range and overrides; persistent override lifecycle; and change notifications
-   from map, token, scene and GM actions. Existing desktop and CLI renderers are
-   unchanged and are not secure player views.
+1. **Foundation implemented:** the GM map editor can classify sight per cell;
+   the underlying calculation produces a separate current view for a placed
+   player token, accepts per-view GM overrides, and compares views as coordinate
+   deltas. Classification survives map JSON saves.
+2. **Still needed:** GM controls for per-character sight range and overrides,
+   persistent override lifecycle, and change notifications from map, token,
+   scene and GM actions. Existing desktop and CLI player renderers are unchanged
+   and are not secure player views.
 3. **Before any web release:** establish authenticated session-to-character
    authorization and scene lifecycle; implement a GM-side, visibility-filtered
    player projection and a secure asset pipeline; then connect ordered,
@@ -24,6 +25,15 @@ new cells default to unclassified; they must be deliberately classified.
 An editor must make classification explicit and must not infer it from
 impassability, artwork, terrain, or layer opacity. Incorrectly marking a wall
 transparent can reveal what is behind it.
+
+In the map editor, select **Sight Classification**, choose **Unclassified**,
+**Transparent**, or **Opaque**, and click or drag over cells. The overlay appears
+only while that tool is selected: `?` is unclassified, `T` transparent and `O`
+opaque. Select another tool to return to the ordinary editor view. Use **Save
+Map** to persist the classifications; the overlay is a GM editing aid, not fog
+of war. New and legacy cells start unclassified. Review the map carefully before
+marking cells transparent; neither the artwork nor impassable cells are
+automatically classified.
 
 `CharacterVisibility.calculate` takes the current map, the actual placed
 `PlayerToken`, a Chebyshev radius from 0 to 64 cells, scene generation ID, and

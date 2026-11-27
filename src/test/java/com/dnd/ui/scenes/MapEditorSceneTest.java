@@ -3,6 +3,8 @@ package com.dnd.ui.scenes;
 import com.dnd.data.CampaignRepositories;
 import com.dnd.data.WorldMaps;
 import com.dnd.model.world.map.GameMap;
+import com.dnd.model.world.map.PlayerToken;
+import com.dnd.model.world.map.CharacterVisibility;
 import com.dnd.ui.UiSession;
 import javafx.application.Platform;
 import javafx.scene.Scene;
@@ -13,6 +15,10 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.DialogPane;
+import javafx.scene.control.ButtonType;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.stage.Stage;
@@ -200,6 +206,143 @@ public class MapEditorSceneTest {
         });
         assertTrue(done.await(30, TimeUnit.SECONDS));
         if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    @Test public void characterSightControlsArePerTokenAndPersistUntilDisabled() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        GameMap map = new GameMap("map", "Map", 4, 2);
+        for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+        PlayerToken first = new PlayerToken();
+        first.setInstanceId("first");
+        PlayerToken second = new PlayerToken();
+        second.setInstanceId("second");
+        map.placeObject(first, 0, 0);
+        map.placeObject(second, 3, 0);
+        repos.maps().add(map);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setActiveMapId("map");
+                Scene scene = new MapEditorScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                Canvas canvas = (Canvas) scene.lookup("#map-editor-canvas");
+                CheckBox enabled = (CheckBox) scene.lookup("#character-sight-enabled");
+                Spinner<?> range = (Spinner<?>) scene.lookup("#character-sight-radius");
+                ToggleButton tool = (ToggleButton) scene.lookup("#character-sight-tool");
+                ChoiceBox<?> brush = (ChoiceBox<?>) scene.lookup("#character-sight-brush");
+                assertTrue(enabled.isDisabled());
+                assertTrue(tool.isDisabled());
+                selectAt(canvas, 24, 24);
+                assertFalse(enabled.isDisabled());
+                assertFalse(enabled.isSelected());
+                enabled.fire();
+                assertTrue(enabled.isSelected());
+                assertEquals(0, range.getValue());
+                range.getValueFactory().increment(2);
+                tool.fire();
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 72, 24));
+                brush.getSelectionModel().select(1); // reveal
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 168, 72));
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 72, 24));
+                brush.getSelectionModel().select(0); // hide replaces reveal
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 72, 24));
+                brush.getSelectionModel().select(2); // restore automatic
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 168, 72));
+                brush.getSelectionModel().select(1);
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 120, 72));
+                selectTool(scene).fire();
+                selectAt(canvas, 168, 24);
+                assertFalse(enabled.isSelected());
+                enabled.fire();
+                assertEquals(0, range.getValue());
+                selectAt(canvas, 24, 24);
+                assertTrue(enabled.isSelected());
+                assertEquals(2, range.getValue());
+                Button save = scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Save Map"))
+                    .map(n -> (Button) n).findFirst().orElseThrow();
+                dismissNext(stage);
+                save.fire();
+                GameMap saved = repos.maps().getById("map");
+                PlayerToken one = (PlayerToken) saved.getCell(0, 0).getOccupants().get(0);
+                PlayerToken two = (PlayerToken) saved.getCell(3, 0).getOccupants().get(0);
+                assertEquals(Integer.valueOf(2), one.getSightSettings().radius());
+                assertEquals(java.util.Set.of(new CharacterVisibility.Cell(2, 1)), one.getSightSettings().reveal());
+                assertEquals(java.util.Set.of(new CharacterVisibility.Cell(1, 0)), one.getSightSettings().hide());
+                assertEquals(Integer.valueOf(0), two.getSightSettings().radius());
+                assertTrue(two.getSightSettings().reveal().isEmpty());
+                Scene reopened = new MapEditorScene(session).build();
+                stage.setScene(reopened);
+                Canvas reloadedCanvas = (Canvas) reopened.lookup("#map-editor-canvas");
+                selectAt(reloadedCanvas, 24, 24);
+                CheckBox reloadedEnabled = (CheckBox) reopened.lookup("#character-sight-enabled");
+                assertTrue(reloadedEnabled.isSelected());
+                assertEquals(2, ((Spinner<?>) reopened.lookup("#character-sight-radius")).getValue());
+                confirmNext(stage);
+                ((Button) reopened.lookup("#character-sight-clear")).fire();
+                dismissNext(stage);
+                reopened.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Save Map"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                var cleared = ((PlayerToken) repos.maps().getById("map").getCell(0, 0).getOccupants().get(0)).getSightSettings();
+                assertEquals(Integer.valueOf(2), cleared.radius());
+                assertTrue(cleared.reveal().isEmpty());
+                assertTrue(cleared.hide().isEmpty());
+                respondNext(stage, ButtonType.CANCEL);
+                reloadedEnabled.fire();
+                assertTrue(reloadedEnabled.isSelected());
+                confirmNext(stage);
+                reloadedEnabled.fire();
+                assertFalse(reloadedEnabled.isSelected());
+                dismissNext(stage);
+                reopened.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Save Map"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                GameMap disabled = repos.maps().getById("map");
+                assertNull(((PlayerToken) disabled.getCell(0, 0).getOccupants().get(0)).getSightSettings());
+                assertNotNull(((PlayerToken) disabled.getCell(3, 0).getOccupants().get(0)).getSightSettings());
+            } catch (Throwable t) { failure.set(t); }
+            finally { stage.close(); done.countDown(); }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private static ToggleButton selectTool(Scene scene) {
+        return scene.getRoot().lookupAll(".toggle-button").stream()
+            .filter(n -> n instanceof ToggleButton b && b.getText().equals("Select/Move"))
+            .map(n -> (ToggleButton) n).findFirst().orElseThrow();
+    }
+
+    private static void selectAt(Canvas canvas, double x, double y) {
+        canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, x, y));
+        canvas.getOnMouseReleased().handle(mouse(MouseEvent.MOUSE_RELEASED, x, y));
+    }
+
+    private static void dismissNext(Stage stage) {
+        Platform.runLater(() -> new java.util.ArrayList<>(javafx.stage.Window.getWindows())
+            .stream().filter(w -> w != stage).forEach(javafx.stage.Window::hide));
+    }
+
+    private static void confirmNext(Stage stage) {
+        respondNext(stage, ButtonType.OK);
+    }
+
+    private static void respondNext(Stage stage, ButtonType buttonType) {
+        Platform.runLater(() -> new java.util.ArrayList<>(javafx.stage.Window.getWindows()).stream()
+            .filter(w -> w != stage && w.isShowing())
+            .map(w -> w.getScene().getRoot()).filter(n -> n instanceof DialogPane)
+            .map(n -> (DialogPane) n).forEach(p -> ((Button) p.lookupButton(buttonType)).fire()));
     }
 
     private static MouseEvent drag(double x, double y) {

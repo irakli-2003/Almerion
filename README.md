@@ -871,6 +871,11 @@ Open **Maps** in Worldbuilding and click **View / Edit**.
   overlay marks them `?`, `T`, or `O`. Unclassified cells block sight and remain
   hidden in the visibility calculation; classification is independent of
   passability. This does not enable player fog or hide the projector map.
+- For a placed player token, use **Select/Move**, enable **Character sight**,
+  set its range, then use **Character Sight Overrides** to paint reveal or hide
+  cells, or return them to automatic sight. Save the map to keep these settings.
+  Overrides persist until cleared, disabled or the token is removed; review
+  them before each scene. They do not yet create a player view.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
 

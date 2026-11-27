@@ -19,6 +19,7 @@ public class PlayerToken implements MapActor {
     private Position position;
     private List<MapItemToken> inventory = new ArrayList<>();
     private CombatState combat;
+    private CharacterSightSettings sightSettings;
     private String instanceId = java.util.UUID.randomUUID().toString();
     @Override public String getInstanceId() { return instanceId; }
     @Override public void setInstanceId(String value) { instanceId = value; }
@@ -62,6 +63,10 @@ public class PlayerToken implements MapActor {
     public void setCombat(CombatState combat) {
         this.combat = combat;
     }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public CharacterSightSettings getSightSettings() { return sightSettings; }
+    public void setSightSettings(CharacterSightSettings sightSettings) { this.sightSettings = sightSettings; }
 
     // ── MapObject / Printable ───────────────────────────────────────────────
 

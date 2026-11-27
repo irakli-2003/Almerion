@@ -5,6 +5,7 @@ import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.Position;
 import com.dnd.model.world.map.PlayerToken;
 import com.dnd.model.world.map.CharacterVisibility;
+import com.dnd.model.world.map.CharacterSightSettings;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -40,6 +41,36 @@ public class MapRepositoryTest {
 
         var old = JsonMappers.create().readTree("{\"passable\":true}");
         assertNull(JsonMappers.create().treeToValue(old, com.dnd.model.world.map.GridCell.class).getSightBlocking());
+    }
+
+    @Test
+    public void characterSightSettingsPersistWithTheirTokenAndLegacyTokensAreDisabled() throws Exception {
+        MapRepository maps = repo();
+        GameMap map = new GameMap("sight", "Sight", 3, 1);
+        for (var cell : map.getGrid().get(0)) cell.setSightBlocking(false);
+        PlayerToken first = new PlayerToken();
+        first.setInstanceId("first");
+        first.setSightSettings(new CharacterSightSettings(1,
+            java.util.Set.of(new CharacterVisibility.Cell(2, 0)),
+            java.util.Set.of(new CharacterVisibility.Cell(1, 0))));
+        PlayerToken second = new PlayerToken();
+        second.setInstanceId("second");
+        map.placeObject(first, 0, 0);
+        map.placeObject(second, 2, 0);
+        maps.add(map);
+        GameMap loaded = maps.getById("sight");
+        PlayerToken one = (PlayerToken) loaded.getCell(0, 0).getOccupants().get(0);
+        PlayerToken two = (PlayerToken) loaded.getCell(2, 0).getOccupants().get(0);
+        assertEquals(first.getSightSettings(), one.getSightSettings());
+        assertNull(two.getSightSettings());
+        assertEquals(java.util.Set.of(new CharacterVisibility.Cell(0, 0), new CharacterVisibility.Cell(2, 0)),
+            CharacterVisibility.calculateConfigured("scene", loaded, one).visible());
+        assertThrows(IllegalStateException.class, () -> CharacterVisibility.calculateConfigured("scene", loaded, two));
+        one.setSightSettings(null);
+        maps.save(loaded);
+        assertNull(((PlayerToken) maps.getById("sight").getCell(0, 0).getOccupants().get(0)).getSightSettings());
+        assertThrows(Exception.class, () -> JsonMappers.create().readValue(
+            "{\"reveal\":[],\"hide\":[]}", CharacterSightSettings.class));
     }
 
     @Test

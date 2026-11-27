@@ -49,6 +49,14 @@ public final class CharacterVisibility {
         }
     }
 
+    /** Calculate only for a token explicitly configured by the GM. */
+    public static View calculateConfigured(String sceneId, GameMap map, PlayerToken viewer) {
+        Objects.requireNonNull(viewer, "viewer");
+        CharacterSightSettings settings = viewer.getSightSettings();
+        if (settings == null) throw new IllegalStateException("Character sight is not configured.");
+        return calculate(sceneId, map, viewer, settings.radius(), new Overrides(settings.reveal(), settings.hide()));
+    }
+
     public static View calculate(String sceneId, GameMap map, PlayerToken viewer,
                                  int radius, Overrides overrides) {
         requireId(sceneId, "Scene");

@@ -2,14 +2,12 @@
 
 ## Status and next steps
 
-1. **Foundation implemented:** the GM map editor can classify sight per cell;
-   the underlying calculation produces a separate current view for a placed
-   player token, accepts per-view GM overrides, and compares views as coordinate
-   deltas. Classification survives map JSON saves.
-2. **Still needed:** GM controls for per-character sight range and overrides,
-   persistent override lifecycle, and change notifications from map, token,
-   scene and GM actions. Existing desktop and CLI player renderers are unchanged
-   and are not secure player views.
+1. **Foundation implemented:** the GM map editor can classify sight per cell and
+   configure a placed player token's range and reveal/hide overrides. The
+   calculation produces a separate current view and coordinate deltas.
+2. **Still needed:** change notifications from map, token, scene and GM actions;
+   a player view and a secure live integration. Existing desktop and CLI player
+   renderers are unchanged and are not secure player views.
 3. **Before any web release:** establish authenticated session-to-character
    authorization and scene lifecycle; implement a GM-side, visibility-filtered
    player projection and a secure asset pipeline; then connect ordered,
@@ -35,23 +33,50 @@ of war. New and legacy cells start unclassified. Review the map carefully before
 marking cells transparent; neither the artwork nor impassable cells are
 automatically classified.
 
-`CharacterVisibility.calculate` takes the current map, the actual placed
-`PlayerToken`, a Chebyshev radius from 0 to 64 cells, scene generation ID, and
-the GM's per-character reveal/hide sets. It rejects missing IDs, invalid
+For a battle map, choose **Select/Move** and click a placed player token. Under
+**Character sight**, enable sight and choose a range from 0 to 64 grid cells;
+newly enabled sight starts at 0 and with no overrides. Select **Character Sight
+Overrides** and paint **Hide** (`H`), **Reveal** (`R`), or **Automatic** (remove
+the override). This overlay shows overrides, not the calculated view. **Clear
+overrides** removes both kinds after confirmation; disabling sight removes the
+range and overrides after confirmation. Neither action takes effect on disk
+until **Save Map**. They never affect the projector or share a map with players.
+
+Settings are stored with that particular placed token in the GM's map file,
+not on the character sheet: moving the token retains them; removing it and
+placing a new token starts unconfigured. Other tokens and maps are independent.
+Saved settings, including reveals, persist across editor restarts and later
+scenes on that map until explicitly cleared or disabled. Review them before
+each scene; persistence is not permission to publish them to a player. Campaign
+backups and GM campaign sync can contain these settings, so map files remain
+GM-sensitive. The current player session snapshot excludes maps. If a map is
+resized and an override is outside its new bounds, calculation fails until the
+GM clears or fixes it. Legacy tokens without settings remain disabled.
+
+Map editors and battle windows hold separate in-memory map copies; another
+window can overwrite changes when it saves. Close other map windows before
+editing these settings, save, and reopen to verify. Future live integration
+must resolve concurrent writes and use authoritative current state; saved
+settings alone are not a safe live publication mechanism.
+
+`CharacterVisibility.calculateConfigured` takes the current map, the actual
+placed `PlayerToken`, and a scene generation ID; it requires configured
+settings and delegates to `calculate` with the saved radius and overrides.
+`calculate` also accepts explicit inputs for low-level use. It rejects missing IDs, invalid
 grids, an absent or ambiguous token, a blocked or unclassified origin, and
 invalid overrides. It returns immutable coordinates only. Visibility uses
 center-to-center supercover rays: an opaque or unknown cell stops a ray, and
 either side cell at an exact corner stops it. A GM reveal can intentionally
 include any in-bounds cell, even outside the radius or unclassified; hide wins
 over automatic sight, and conflicting explicit overrides are rejected.
-No previously explored visibility is retained. GM overrides are inputs, not
-stored in the map, so callers must isolate and manage their lifetime.
+No previously explored visibility is retained. Saved overrides are scoped to
+one token in one map, not to an authenticated user or an active scene.
 
 `difference` produces only newly visible and newly hidden coordinates for the
 same scene, map and token. On a changed scene, map or token it returns a reset
 and the new visible set; the consumer must discard its old view first. Supply a
 fresh unique scene generation ID for each scene instance, including when
-reopening the same map. Changes to blockers, position, radius or overrides
+reopening the same map and after disabling or re-enabling a view. Changes to blockers, position, radius or overrides
 require recomputation. On any failure, revoke the existing view instead of
 continuing to serve a stale snapshot. Mutable maps must be accessed under the
 same lock or on the same thread for the entire calculation and publication;

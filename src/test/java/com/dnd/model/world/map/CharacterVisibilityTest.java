@@ -152,4 +152,39 @@ public class CharacterVisibilityTest {
         assertTrue(snapshot.visible().contains(new Cell(1, 0)));
         assertThrows(UnsupportedOperationException.class, () -> snapshot.visible().clear());
     }
+
+    @Test
+    public void configuredSightIsPerTokenAndDisableRequiresFreshConfiguration() {
+        GameMap map = openMap(5, 1);
+        PlayerToken first = place(map, "one", 0, 0);
+        PlayerToken second = place(map, "two", 4, 0);
+        assertThrows(IllegalStateException.class, () -> calculateConfigured("scene", map, first));
+        first.setSightSettings(new CharacterSightSettings(2, Set.of(new Cell(4, 0)), Set.of(new Cell(1, 0))));
+        second.setSightSettings(CharacterSightSettings.initial());
+        View one = calculateConfigured("scene", map, first);
+        assertEquals(Set.of(new Cell(0, 0), new Cell(2, 0), new Cell(4, 0)), one.visible());
+        assertEquals(Set.of(new Cell(4, 0)), calculateConfigured("scene", map, second).visible());
+        first.setSightSettings(null);
+        assertThrows(IllegalStateException.class, () -> calculateConfigured("scene", map, first));
+        first.setSightSettings(CharacterSightSettings.initial());
+        assertEquals(Set.of(new Cell(0, 0)), calculateConfigured("new-scene", map, first).visible());
+        assertTrue(difference(one, calculateConfigured("new-scene", map, first)).reset());
+        map.removeObject(first);
+        assertThrows(IllegalArgumentException.class, () -> calculateConfigured("scene", map, first));
+        PlayerToken replacement = place(map, "replacement", 0, 0);
+        assertThrows(IllegalStateException.class, () -> calculateConfigured("scene", map, replacement));
+    }
+
+    @Test
+    public void settingsRejectInvalidRangesAndConflictingOrOutOfBoundsOverrides() {
+        assertThrows(IllegalArgumentException.class, () -> new CharacterSightSettings(null, Set.of(), Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new CharacterSightSettings(-1, Set.of(), Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new CharacterSightSettings(MAX_RADIUS + 1, Set.of(), Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new CharacterSightSettings(1, Set.of(new Cell(0, 0)), Set.of(new Cell(0, 0))));
+        assertThrows(IllegalArgumentException.class, () -> new CharacterSightSettings(1, Set.of(new Cell(-1, 0)), Set.of()));
+        GameMap map = openMap(2, 1);
+        PlayerToken token = place(map, "one", 0, 0);
+        token.setSightSettings(new CharacterSightSettings(1, Set.of(new Cell(2, 0)), Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> calculateConfigured("scene", map, token));
+    }
 }

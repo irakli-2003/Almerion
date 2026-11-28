@@ -307,16 +307,29 @@ releases reject reentrant visibility operations; draft change notifications must
 run on the JavaFX thread. The boundary serializes covered mutations and preview
 calculations on its own lock, not the entire mutable map API.
 
+While a draft is open or retained, its `GameMap` guards grid replacement and
+repair, dimension setters, and placement, movement and removal methods: callers
+must use `Draft.mutateVisibility` on the JavaFX thread. A rejected direct call
+revokes an active preview before throwing. The map ID cannot change while
+attached. `MapActor.drop` checks the same guard before removing inventory;
+independent loaded maps remain unguarded. The guard is removed only when a
+clean draft leaves the registry. Guarded methods do not themselves notify the
+other window; a caller must still invoke `Draft.changed` after a successful
+mutation.
+
 The current visibility calculation reads grid dimensions, sight classifications,
 player identity, position and occupants, and sight settings. The UI's known
 writes to these fields use the boundary, including `TurnHistory.restore`;
 separate repository-loaded map forms and CLI pages do not share the draft and
 their persistent writes are guarded. Passability, terrain, artwork, map links,
 initiative and sheet/combat synchronization also mutate draft state but do not
-currently change this coordinate calculation. Direct `GameMap`, grid, occupant,
-token and `Position` mutation remains possible without the boundary; future
-writers and other editor/battle paths are not comprehensively wired or audited
-for player projections. History undo and campaign restore are blocked while a
+currently change this coordinate calculation. Mutable grid/row and occupant
+lists, `GridCell` setters, token setters and mutable `Position` objects can still
+bypass the boundary, as can other `GameMap` state. Complete enforcement needs
+ownership-aware encapsulation of the entire mutable object graph and its
+lifecycle; guarding these map methods is not a substitute. Future writers and
+other editor/battle paths are not comprehensively wired or audited for player
+projections. History undo and campaign restore are blocked while a
 draft is open or retained rather than applied through it.
 Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
 events, expose them to players, or enable map publication. External writers can

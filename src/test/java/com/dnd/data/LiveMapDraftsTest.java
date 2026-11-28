@@ -98,6 +98,79 @@ public class LiveMapDraftsTest {
         }
     }
 
+    @Test public void mapApiGuardSurvivesRetentionAndDoesNotLoseDroppedItems() throws Exception {
+        Path root = temp.getRoot().toPath();
+        var repos = new CampaignRepositories(root);
+        var initial = new GameMap("map", "Map", 2, 1);
+        var player = new com.dnd.model.world.map.PlayerToken();
+        player.getInventory().add(new com.dnd.model.world.map.MapItemToken());
+        initial.placeObject(player, 0, 0);
+        repos.maps().add(initial);
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        var map = draft.map();
+        var viewer = (com.dnd.model.world.map.PlayerToken) map.getCell(0, 0).getOccupants().getFirst();
+        var item = viewer.getInventory().getFirst();
+        onFx(() -> {
+            assertThrows(IllegalStateException.class, () -> viewer.drop(map, item));
+            assertEquals(1, viewer.getInventory().size());
+            assertFalse(map.getCell(0, 0).getOccupants().contains(item));
+            draft.mutateVisibility(() -> map.moveObject(viewer, 1, 0));
+        });
+        draft.release();
+        assertTrue(LiveMapDrafts.hasDirty(root));
+        assertThrows(IllegalStateException.class, () -> map.moveObject(viewer, 0, 0));
+        assertEquals(1, viewer.getPosition().getX());
+        var reopened = LiveMapDrafts.acquire(repos, "map");
+        assertSame(map, reopened.map());
+        onFx(() -> reopened.mutateVisibility(() -> viewer.drop(map, item)));
+        assertTrue(map.getCell(1, 0).getOccupants().contains(item));
+        reopened.save();
+        reopened.release();
+        assertFalse(LiveMapDrafts.hasOpen(root));
+        map.moveObject(viewer, 0, 0);
+        assertEquals(0, viewer.getPosition().getX());
+    }
+
+    @Test public void mapApiRejectsWrongThreadAndConflictingBoundaryMutation() throws Exception {
+        Path root = temp.getRoot().toPath();
+        var repos = new CampaignRepositories(root);
+        var map = new GameMap("map", "Map", 2, 1);
+        map.getCell(0, 0).setSightBlocking(false);
+        var player = new com.dnd.model.world.map.PlayerToken();
+        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(1, java.util.Set.of(), java.util.Set.of()));
+        map.placeObject(player, 0, 0);
+        repos.maps().add(map);
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        var liveMap = draft.map();
+        var viewer = (com.dnd.model.world.map.PlayerToken) liveMap.getCell(0, 0).getOccupants().getFirst();
+        var invalidated = new java.util.concurrent.CountDownLatch(1);
+        Path file = new CampaignPaths(root).mapsFile();
+        byte[] original = Files.readAllBytes(file);
+        try {
+            onFx(() -> {
+                draft.listenVisibilityInvalidation(this, invalidated::countDown);
+                assertTrue(draft.previewVisibility("scene", viewer)
+                    instanceof com.dnd.model.world.map.CharacterVisibilityLifecycle.Change);
+            });
+            assertThrows(IllegalStateException.class, () -> liveMap.moveObject(viewer, 1, 0));
+            assertTrue(invalidated.await(20, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(0, viewer.getPosition().getX());
+
+            var mapper = JsonMappers.create();
+            var external = mapper.readTree(original);
+            ((ObjectNode) external.path("maps").get(0)).put("external", true);
+            Files.write(file, mapper.writeValueAsBytes(external));
+            onFx(() -> assertThrows(IllegalStateException.class,
+                () -> draft.mutateVisibility(() -> liveMap.moveObject(viewer, 1, 0))));
+            assertEquals(0, viewer.getPosition().getX());
+            assertTrue(liveMap.getCell(0, 0).getOccupants().contains(viewer));
+        } finally {
+            Files.write(file, original);
+            draft.unlisten(this);
+            draft.release();
+        }
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);

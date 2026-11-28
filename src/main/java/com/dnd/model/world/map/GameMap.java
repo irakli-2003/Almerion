@@ -1,9 +1,11 @@
 package com.dnd.model.world.map;
 
 import com.dnd.model.interfaces.Printable;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A rectangular grid of {@link GridCell} boxes belonging to a {@link com.dnd.model.world.Place}.
@@ -31,6 +33,8 @@ public class GameMap implements Printable {
     /** Music playlist (from the campaign's music.json) that starts when this map is opened; null = none. */
     private String musicPlaylistId;
     private InitiativePosition initiativePosition;
+    @JsonIgnore
+    private transient volatile Runnable visibilityMutationGuard;
 
     public record InitiativePosition(String actorId, int round) { }
 
@@ -73,6 +77,9 @@ public class GameMap implements Printable {
     }
 
     public void setId(String id) {
+        requireVisibilityMutation();
+        if (visibilityMutationGuard != null && !Objects.equals(this.id, id))
+            throw new IllegalStateException("A live map draft's identity cannot be changed.");
         this.id = id;
     }
 
@@ -89,6 +96,7 @@ public class GameMap implements Printable {
     }
 
     public void setWidth(int width) {
+        requireVisibilityMutation();
         if (width < MIN_DIMENSION || width > MAX_DIMENSION) {
             throw new IllegalArgumentException("Map width must be between " + MIN_DIMENSION + " and " + MAX_DIMENSION + " but was " + width);
         }
@@ -100,6 +108,7 @@ public class GameMap implements Printable {
     }
 
     public void setHeight(int height) {
+        requireVisibilityMutation();
         if (height < MIN_DIMENSION || height > MAX_DIMENSION) {
             throw new IllegalArgumentException("Map height must be between " + MIN_DIMENSION + " and " + MAX_DIMENSION + " but was " + height);
         }
@@ -111,7 +120,30 @@ public class GameMap implements Printable {
     }
 
     public void setGrid(List<List<GridCell>> grid) {
+        requireVisibilityMutation();
         this.grid = grid != null ? grid : new ArrayList<>();
+    }
+
+    /**
+     * Installs a live draft's guard and returns its exclusive removal handle.
+     * Ordinary repository-loaded maps have no guard.
+     */
+    public synchronized Runnable guardVisibilityMutations(Runnable guard) {
+        Objects.requireNonNull(guard);
+        if (visibilityMutationGuard != null) throw new IllegalStateException("Map mutations are already guarded.");
+        Runnable installed = () -> guard.run();
+        visibilityMutationGuard = installed;
+        return () -> {
+            synchronized (this) {
+                if (visibilityMutationGuard == installed) visibilityMutationGuard = null;
+            }
+        };
+    }
+
+    /** Checks the guard before an operation that also changes non-map state. */
+    public void requireVisibilityMutation() {
+        Runnable guard = visibilityMutationGuard;
+        if (guard != null) guard.run();
     }
 
     public List<MapLayer> getLayers() { return layers; }
@@ -174,6 +206,7 @@ public class GameMap implements Printable {
      * tries to render or edit it.</p>
      */
     public void ensureGridSize() {
+        requireVisibilityMutation();
         List<List<GridCell>> resized = new ArrayList<>();
         for (int y = 0; y < height; y++) {
             List<GridCell> oldRow = y < grid.size() ? grid.get(y) : null;
@@ -207,6 +240,7 @@ public class GameMap implements Printable {
      * @throws IllegalStateException     if the box at that position is impassable
      */
     public void placeObject(MapObject object, int x, int y) {
+        requireVisibilityMutation();
         requireInBounds(x, y);
         GridCell cell = getCell(x, y);
         if (!cell.isPassable()) {
@@ -222,6 +256,7 @@ public class GameMap implements Printable {
      * @return true if the object was found and removed
      */
     public boolean removeObject(MapObject object) {
+        requireVisibilityMutation();
         Position position = object.getPosition();
         if (position == null) {
             return false;
@@ -241,6 +276,7 @@ public class GameMap implements Printable {
      * staying put, so callers can detect the failure via the thrown exception.
      */
     public void moveObject(MapObject object, int newX, int newY) {
+        requireVisibilityMutation();
         removeObject(object);
         placeObject(object, newX, newY);
     }

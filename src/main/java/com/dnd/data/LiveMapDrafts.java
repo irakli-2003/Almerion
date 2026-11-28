@@ -119,8 +119,10 @@ public final class LiveMapDrafts {
         private final Map<Object, Runnable> visibilityInvalidators = new IdentityHashMap<>();
         private final Object visibilityLock = new Object();
         private final CharacterVisibilityLifecycle visibility = new CharacterVisibilityLifecycle(visibilityLock);
+        private final Runnable removeMapMutationGuard;
         private boolean visibilityActive;
         private boolean visibilityOperation;
+        private boolean visibilityMutation;
         private JsonNode baseline;
         private JsonNode expected;
         private int references;
@@ -131,6 +133,7 @@ public final class LiveMapDrafts {
             this.map = map;
             baseline = JsonMappers.create().valueToTree(map);
             expected = revision;
+            removeMapMutationGuard = map.guardVisibilityMutations(this::requireMapMutation);
         }
 
         public GameMap map() { return map; }
@@ -193,7 +196,12 @@ public final class LiveMapDrafts {
                 requireAttached();
                 requireCurrent();
                 synchronized (visibilityLock) {
-                    Objects.requireNonNull(mutation).run();
+                    visibilityMutation = true;
+                    try {
+                        Objects.requireNonNull(mutation).run();
+                    } finally {
+                        visibilityMutation = false;
+                    }
                 }
             } finally {
                 endVisibilityOperation();
@@ -212,6 +220,14 @@ public final class LiveMapDrafts {
             synchronized (visibilityLock) {
                 visibilityOperation = false;
             }
+        }
+
+        private void requireMapMutation() {
+            synchronized (visibilityLock) {
+                if (Platform.isFxApplicationThread() && visibilityMutation) return;
+            }
+            invalidateVisibility();
+            throw new IllegalStateException("Live map changes must use the shared visibility mutation boundary.");
         }
 
         public void listenVisibilityInvalidation(Object owner, Runnable invalidator) {
@@ -339,6 +355,7 @@ public final class LiveMapDrafts {
                         if (maps != null && maps.get(map.getId()) == this) {
                             maps.remove(map.getId());
                             if (maps.isEmpty()) DRAFTS.remove(root);
+                            removeMapMutationGuard.run();
                         }
                     }
                 }

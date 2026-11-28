@@ -123,6 +123,7 @@ public interface MapActor extends MapObject {
      * @throws IllegalArgumentException if the actor is not carrying the token
      */
     default void drop(GameMap map, MapItemToken token) {
+        map.requireVisibilityMutation();
         if (!getInventory().remove(token)) {
             throw new IllegalArgumentException(
                 this + " is not carrying " + token + ".");

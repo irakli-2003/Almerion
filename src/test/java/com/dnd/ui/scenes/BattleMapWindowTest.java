@@ -121,6 +121,44 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void directMapMutationIsRejectedBeforeChangingTheSharedWindows() throws Exception {
+        runBattle((battle, map, stage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            session.primaryStage().setScene(scene);
+            session.primaryStage().show();
+            Canvas editor = (Canvas) scene.lookup("#map-editor-canvas");
+            editor.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            editor.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            ((Button) scene.lookup("#character-sight-preview")).fire();
+            Label status = (Label) scene.lookup("#character-sight-preview-status");
+            assertTrue(status.getText().contains("Dark cells"));
+
+            assertThrows(IllegalStateException.class, () -> map.moveObject(player, 1, 2));
+            assertEquals(2, player.getPosition().getX());
+            assertTrue(map.getCell(2, 2).getOccupants().contains(player));
+            assertFalse(status.getText().contains("Dark cells"));
+            assertThrows(IllegalStateException.class, () -> player.moveTo(map, 1, 2));
+            assertThrows(IllegalStateException.class, () -> map.removeObject(player));
+            assertThrows(IllegalStateException.class, () -> map.placeObject(new PlayerToken(), 0, 0));
+            assertThrows(IllegalStateException.class, () -> map.setWidth(2));
+            assertThrows(IllegalStateException.class, () -> map.setHeight(2));
+            assertThrows(IllegalStateException.class, () -> map.setGrid(new ArrayList<>()));
+            assertThrows(IllegalStateException.class, map::ensureGridSize);
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> map.setId("other")));
+            assertEquals("arena", map.getId());
+            draft.mutateVisibility(() -> map.moveObject(player, 1, 2));
+            draft.changed(this);
+            assertEquals(1, player.getPosition().getX());
+            session.primaryStage().setScene(new Scene(new VBox()));
+        });
+    }
+
     @Test public void visibilityBoundaryRevokesBeforeFailureConflictAndRelease() throws Exception {
         runBattle((battle, map, stage) -> {
             for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
@@ -273,8 +311,8 @@ public class BattleMapWindowTest {
             stale.setMaxHitPoints(20);
             stale.setCurrentHitPoints(20);
             PlayerToken token = new PlayerToken(stale);
-            map.placeObject(token, 5, 0);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            draft.mutateVisibility(() -> map.placeObject(token, 5, 0));
             draft.changed(this);
             assertEquals(12, TokenSupport.combatOf(token).getCurrentHitPoints());
             battleStage.close();
@@ -318,8 +356,9 @@ public class BattleMapWindowTest {
             editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
             assertFalse(scene.lookup("#character-sight-enabled").isDisable());
             var token = map.getCell(2, 2).getOccupants().getFirst();
-            map.removeObject(token);
-            ((com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft")).changed(battle);
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            draft.mutateVisibility(() -> map.removeObject(token));
+            draft.changed(battle);
             assertTrue(scene.lookup("#character-sight-enabled").isDisable());
             primary.setScene(new Scene(new VBox()));
         });

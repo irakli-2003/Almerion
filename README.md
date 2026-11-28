@@ -880,6 +880,9 @@ Open **Maps** in Worldbuilding and click **View / Edit**.
   them before each scene. They do not yet create a player view.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
+- If the same map changed in another window, saving is refused. Keep the editor
+  open and use **Save Copy...** to preserve your edits as a separate GM map;
+  review both maps and reapply changes as needed. This is not an automatic merge.
 
 ### World maps
 

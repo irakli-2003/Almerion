@@ -59,11 +59,24 @@ GM-sensitive. The current player session snapshot excludes maps. If a map is
 resized and an override is outside its new bounds, calculation fails until the
 GM clears or fixes it. Legacy tokens without settings remain disabled.
 
-Map editors and battle windows hold separate in-memory map copies; another
-window can overwrite changes when it saves. Close other map windows before
-editing these settings, save, and reopen to verify. Future live integration
-must resolve concurrent writes and use authoritative current state; saved
-settings alone are not a safe live publication mechanism.
+The map editor and battle window compare the complete stored map with the
+version opened or last saved. If the same map changed or was deleted, saving
+is refused and the unsaved edits remain in the window. **Save Copy...** saves
+those edits as a separate GM map; it does not merge them into the newer original.
+Review both maps and reapply wanted changes deliberately. A world-map copy does
+not copy the active party marker. Battle windows prevent ordinary closing on a
+failed save; after saving a copy, **Discard & Close** explicitly discards the
+remaining in-memory draft. Editor navigation after a conflict requires explicit
+confirmation to discard it.
+
+The guard coordinates map-repository writes within one running app; it is not
+a cross-process transaction or a merge system. Other code paths that save stale
+map objects without this checked API, external tools, sync and application
+termination are not protected. Do not edit the same campaign in another process
+while a map is open. An unsaved draft is held in memory until a copy is saved;
+force-quitting can lose it. Map copies contain GM-sensitive map data. Future
+live integration must resolve all writers and use authoritative current state;
+saved settings alone are not a safe live publication mechanism.
 
 `CharacterVisibility.calculateConfigured` takes the current map, the actual
 placed `PlayerToken`, and a scene generation ID; it requires configured

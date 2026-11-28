@@ -84,6 +84,7 @@ public class BattleMapWindow {
 
     private MapObject dragging;
     private boolean dirty;
+    private com.fasterxml.jackson.databind.JsonNode mapRevision;
     /** When on, clicking any square flips it between floor and wall instead of selecting. */
     private boolean wallPaintMode;
     /** Non-null while the DM is painting a terrain type onto squares. */
@@ -130,7 +131,9 @@ public class BattleMapWindow {
         this.owner = owner;
         this.uiSession = uiSession;
         this.repos = new CampaignRepositories(uiSession.campaignRoot());
-        this.map = repos.maps().getById(mapId);
+        var loaded = repos.maps().loadForEditing(mapId);
+        this.map = loaded == null ? null : loaded.map();
+        this.mapRevision = loaded == null ? null : loaded.revision();
         this.renderer = new MapRenderer(uiSession.campaignRoot());
     }
 
@@ -311,16 +314,20 @@ public class BattleMapWindow {
         });
         stage.setScene(scene);
         stage.setMaximized(true);
-        // onHidden covers both the window's X and the toolbar "Close" (stage.close() skips
-        // close-request handlers).
+        stage.setOnCloseRequest(e -> {
+            if (dirty && !saveMap()) e.consume();
+        });
         com.dnd.sync.CampaignSyncService.shared().battle(true);
         stage.setOnHidden(e -> {
+            if (dirty && !saveMap()) {
+                if (owner.isCurrentRole()) javafx.application.Platform.runLater(stage::show);
+                return;
+            }
             battleOpen = false;
             if (BattleTurns.clear(repos.campaignRoot(), this)) notifyTurnChange();
             com.dnd.sync.CampaignSyncService.shared().battle(false);
             if (timer != null) timer.dispose();
             if (projector != null) projector.close();
-            if (dirty) saveMap();
             com.dnd.ui.music.MusicPlayer.get().endCombat(musicLibrary(), null);
         });
         battleOpen = true;
@@ -411,10 +418,19 @@ public class BattleMapWindow {
             toolGroup("⏱ TIMER", timer),
             toolGroup("💾 BATTLE",
             tool("Save", "Write the battle state back to the campaign", () -> {
-                saveMap();
-                status("Battle state saved.");
+                if (saveMap()) status("Battle state saved.");
             }),
-            tool("Close", "Close the battle map", stage::close))
+            tool("Save Copy...", "Save the current battle as a separate GM map", () -> owner.saveMapCopy(repos.maps(), map)),
+            dangerTool("Discard & Close", "Discard unsaved battle edits and close", () -> {
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Discard unsaved battle edits? Save a copy first if you need them.", ButtonType.OK, ButtonType.CANCEL);
+                owner.styleDialog(confirm);
+                if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+                    dirty = false;
+                    stage.close();
+                }
+            }),
+            tool("Close", "Close the battle map", () -> { if (!dirty || saveMap()) stage.close(); }))
         );
         return bar;
     }
@@ -496,7 +512,7 @@ public class BattleMapWindow {
     private void setMapPlaylist(com.dnd.music.MusicLibrary.Playlist playlist) {
         map.setMusicPlaylistId(playlist == null ? null : playlist.getId());
         dirty = true;
-        saveMap();
+        if (!saveMap()) return;
         if (playlist != null) {
             com.dnd.ui.music.MusicPlayer.get().playMapMusic(musicLibrary(), playlist.getId());
             status("\"" + playlist.getName() + "\" will play whenever this map is opened.");
@@ -2884,7 +2900,7 @@ public class BattleMapWindow {
     }
 
     private void openLinkedMap(com.dnd.model.world.map.MapPin link) {
-        if (dirty) saveMap();
+        if (dirty && !saveMap()) return;
         BattleMapWindow window = new BattleMapWindow(owner, uiSession, link.getMapId());
         if (!window.mapExists()) {
             status("The linked map no longer exists. Remove the pin in the GM page's World Map panel.");
@@ -2893,13 +2909,22 @@ public class BattleMapWindow {
         window.show();
     }
 
-    private void saveMap() {
+    private boolean saveMap() {
         map.setInitiativePosition(initiativeActive ? initiative.position() : null);
-        var current = repos.maps().getById(map.getId());
-        if (current != null) map.setName(current.getName());
-        pushAllToSheets();
-        repos.maps().save(map);
-        dirty = false;
+        try {
+            mapRevision = repos.maps().saveIfUnchanged(map, mapRevision, false);
+        } catch (RuntimeException ex) {
+            owner.showError("Battle map was not saved", ex);
+            return false;
+        }
+        try {
+            pushAllToSheets();
+            dirty = false;
+            return true;
+        } catch (RuntimeException ex) {
+            owner.showError("Map saved, but character sheets could not all be saved", ex);
+            return false;
+        }
     }
 
     private void publishTurns() {

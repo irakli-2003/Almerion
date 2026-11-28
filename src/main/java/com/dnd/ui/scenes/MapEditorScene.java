@@ -59,6 +59,8 @@ public class MapEditorScene extends BaseScene {
     }
 
     private GameMap map;
+    private com.fasterxml.jackson.databind.JsonNode mapRevision;
+    private boolean saveConflict;
     private CampaignRepositories repos;
     private Canvas canvas;
     private final javafx.scene.transform.Scale zoomTransform = new javafx.scene.transform.Scale(1, 1, 0, 0);
@@ -124,11 +126,18 @@ public class MapEditorScene extends BaseScene {
     @Override
     public Scene build() {
         repos = new CampaignRepositories(uiSession.campaignRoot());
-        map = repos.maps().getById(uiSession.getActiveMapId());
+        var loaded = repos.maps().loadForEditing(uiSession.getActiveMapId());
+        map = loaded == null ? null : loaded.map();
+        mapRevision = loaded == null ? null : loaded.revision();
 
         VBox root = new VBox(0);
         root.getStyleClass().add("root");
-        root.getChildren().add(backBar(map != null && map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.ENTITY_LIST));
+        SceneType backTarget = map != null && map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.ENTITY_LIST;
+        HBox back = backBar(backTarget);
+        ((Button) back.getChildren().getFirst()).setOnAction(e -> {
+            if (canLeaveAfterConflict()) uiSession.getRouter().goTo(backTarget);
+        });
+        root.getChildren().add(back);
 
         if (map == null) {
             root.getChildren().add(body("Map not found."));
@@ -148,7 +157,10 @@ public class MapEditorScene extends BaseScene {
             heading,
             btn("Rename Map...", () -> renameMap(heading)),
             btn("Save Map", this::saveMap),
-            btn("View Map", () -> uiSession.getRouter().goTo(map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.MAP_VIEW)),
+            btn("Save Copy...", () -> saveMapCopy(repos.maps(), map)),
+            btn("View Map", () -> {
+                if (canLeaveAfterConflict()) uiSession.getRouter().goTo(map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.MAP_VIEW);
+            }),
             zoomButton("−", "map-zoom-out", () -> setZoom(zoomTransform.getX() / 1.25)),
             zoomLabel,
             zoomButton("+", "map-zoom-in", () -> setZoom(zoomTransform.getX() * 1.25)),
@@ -1969,17 +1981,27 @@ public class MapEditorScene extends BaseScene {
 
     private void saveMap() {
         try {
-            if (map.isWorldMap()) new com.dnd.data.WorldMaps(repos).saveLayout(map);
-            else repos.maps().save(map);
+            mapRevision = repos.maps().saveIfUnchanged(map, mapRevision, map.isWorldMap());
+            saveConflict = false;
             Alert alert = new Alert(Alert.AlertType.INFORMATION, "Map saved.", ButtonType.OK);
             styleDialog(alert);
             alert.showAndWait();
         } catch (Exception ex) {
+            if (ex instanceof com.dnd.data.MapRepository.MapConflictException) saveConflict = true;
             Alert alert = new Alert(Alert.AlertType.ERROR, "Save failed: " + ex.getMessage());
             styleDialog(alert);
             alert.showAndWait();
         }
+    }
 
+    private boolean canLeaveAfterConflict() {
+        if (!saveConflict) return true;
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
+            "These edits were not saved to the original map. Save a copy first, or discard them and leave.",
+            ButtonType.CANCEL, ButtonType.OK);
+        alert.setHeaderText("Discard unsaved map edits?");
+        styleDialog(alert);
+        return alert.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
     }
 
     private void renameMap(Label heading) {
@@ -1992,9 +2014,11 @@ public class MapEditorScene extends BaseScene {
             try {
                 repos.maps().validateName(name, map.getId());
                 map.setName(name.strip());
-                repos.maps().save(map);
+                mapRevision = repos.maps().saveIfUnchanged(map, mapRevision, map.isWorldMap());
+                saveConflict = false;
                 heading.setText("Map Editor: " + map.getName());
             } catch (RuntimeException e) {
+                if (e instanceof com.dnd.data.MapRepository.MapConflictException) saveConflict = true;
                 map.setName(previous);
                 showError("Could not rename map", e);
             }

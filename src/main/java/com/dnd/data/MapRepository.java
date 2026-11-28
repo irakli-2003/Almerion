@@ -2,7 +2,9 @@ package com.dnd.data;
 
 import com.dnd.data.dto.MapCatalog;
 import com.dnd.model.world.map.GameMap;
+import com.dnd.model.world.map.MapPin;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.nio.file.Path;
 import java.text.Normalizer;
@@ -12,9 +14,23 @@ import java.util.Objects;
 
 /** Campaign maps have unique location names; templates never enter this repository. */
 public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
+    private final ObjectMapper mapMapper;
+    private final Path mapPath;
+
+    public record LoadedMap(GameMap map, JsonNode revision) {}
+
+    public static final class MapConflictException extends IllegalStateException {
+        public MapConflictException() {
+            super("This map changed or was deleted since it was opened. Your edits have not been saved. "
+                + "Keep this window open or save a separate copy before reopening the current map.");
+        }
+    }
+
     public MapRepository(Path path, ObjectMapper mapper) {
         super(path, mapper, MapCatalog::new, MapCatalog.class,
             MapCatalog::getMaps, MapCatalog::setMaps, GameMap::getId);
+        this.mapMapper = mapper;
+        this.mapPath = path;
         try {
             OperationHistory.ensureMapIds(path);
         } catch (java.io.IOException e) {
@@ -49,9 +65,79 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
         map.setName(map.getName().strip());
     }
 
-    @Override public void add(GameMap map) { validate(map, true); super.add(map); }
-    @Override public void update(GameMap map) { validate(map, false); keepWorldState(map); super.update(map); }
-    @Override public void save(GameMap map) { validate(map, false); keepWorldState(map); super.save(map); }
+    @Override public void add(GameMap map) {
+        synchronized (OperationHistory.catalogueLock()) { validate(map, true); super.add(map); }
+    }
+    @Override public void update(GameMap map) {
+        synchronized (OperationHistory.catalogueLock()) { validate(map, false); keepWorldState(map); super.update(map); }
+    }
+    @Override public void save(GameMap map) {
+        synchronized (OperationHistory.catalogueLock()) { validate(map, false); keepWorldState(map); super.save(map); }
+    }
+
+    /** Loads the editable map and its immutable baseline together. */
+    public LoadedMap loadForEditing(String id) {
+        synchronized (OperationHistory.catalogueLock()) {
+            GameMap map = getById(id);
+            return map == null ? null : new LoadedMap(map, rawRevision(id));
+        }
+    }
+
+    /** Refuses to write an edited map if the same stored map differs from its loaded baseline. */
+    public JsonNode saveIfUnchanged(GameMap map, JsonNode revision, boolean worldLayout) {
+        synchronized (OperationHistory.catalogueLock()) {
+            GameMap stored = getById(map.getId());
+            if (stored == null || revision == null || !revision.equals(rawRevision(map.getId()))) {
+                throw new MapConflictException();
+            }
+
+            if (worldLayout) {
+                if (!stored.isWorldMap()) throw new MapConflictException();
+                for (MapPin pin : map.getMapLinks()) {
+                    if (getById(pin.getMapId()) == null || Objects.equals(pin.getMapId(), map.getId())) {
+                        throw new IllegalArgumentException("Choose a map to link to.");
+                    }
+                }
+                map.setWorldMap(true);
+                map.setPartyPosition(stored.getPartyPosition());
+                refreshPinNames(map);
+                saveWorldState(map);
+            } else {
+                save(map);
+            }
+            return rawRevision(map.getId());
+        }
+    }
+
+    /** Saves a separate map without changing the source or its editing baseline. */
+    public GameMap saveCopy(GameMap source, String name) {
+        synchronized (OperationHistory.catalogueLock()) {
+            GameMap copy = mapMapper.convertValue(source, GameMap.class);
+            copy.setId(java.util.UUID.randomUUID().toString());
+            copy.setName(name);
+            if (copy.isWorldMap()) copy.setPartyPosition(null);
+            add(copy);
+            return copy;
+        }
+    }
+
+    private JsonNode rawRevision(String id) {
+        try {
+            JsonNode maps = mapMapper.readTree(mapPath.toFile()).path("maps");
+            if (!maps.isArray()) throw new IllegalStateException("Invalid map catalogue.");
+            JsonNode found = null;
+            for (JsonNode candidate : maps) {
+                if (id.equals(candidate.path("id").asText())) {
+                    if (found != null) throw new IllegalStateException("Duplicate map ID: " + id);
+                    found = candidate;
+                }
+            }
+            if (found == null) throw new MapConflictException();
+            return found.deepCopy();
+        } catch (java.io.IOException e) {
+            throw new DataAccessException("Could not read the map revision.", e);
+        }
+    }
 
     /**
      * World pins, the world flag and the party marker belong to the World Map panel. Battle and
@@ -67,13 +153,21 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
 
     /** Saves a map including its world state; only {@link WorldMaps} should call this. */
     void saveWorldState(GameMap map) {
-        validate(map, false);
-        super.save(map);
+        synchronized (OperationHistory.catalogueLock()) {
+            validate(map, false);
+            super.save(map);
+        }
     }
 
     /** Refuses to delete the campaign's last world map and removes pins leading to a deleted map. */
     @Override
     public boolean delete(String id) {
+        synchronized (OperationHistory.catalogueLock()) {
+            return deleteLocked(id);
+        }
+    }
+
+    private boolean deleteLocked(String id) {
         GameMap target = id == null ? null : getById(id);
         if (target != null && target.isWorldMap()
             && list().stream().filter(GameMap::isWorldMap).count() <= 1) {

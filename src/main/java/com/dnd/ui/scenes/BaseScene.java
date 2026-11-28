@@ -148,6 +148,26 @@ public abstract class BaseScene {
         return b;
     }
 
+    protected boolean saveMapCopy(com.dnd.data.MapRepository maps, com.dnd.model.world.map.GameMap map) {
+        var dialog = new javafx.scene.control.TextInputDialog(map.getName() + " (recovery copy)");
+        dialog.setTitle("Save map copy");
+        dialog.setHeaderText("Save these unsaved edits as a separate GM map. The original is not changed.");
+        styleDialog(dialog);
+        var name = dialog.showAndWait();
+        if (name.isEmpty()) return false;
+        try {
+            maps.saveCopy(map, name.get());
+            var notice = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+                "Saved a separate map copy. Review it before using it.", javafx.scene.control.ButtonType.OK);
+            styleDialog(notice);
+            notice.showAndWait();
+            return true;
+        } catch (RuntimeException e) {
+            showError("Could not save map copy", e);
+            return false;
+        }
+    }
+
     protected TextField textField(String prompt) {
         TextField tf = new TextField();
         tf.setPromptText(prompt);

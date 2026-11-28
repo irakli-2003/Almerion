@@ -576,6 +576,34 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void newerMapBlocksBattleCloseAndPreservesBattleDraft() throws Exception {
+        runBattle((battle, map, stage) -> {
+            CampaignRepositories repos = new CampaignRepositories(temp.getRoot().toPath());
+            GameMap newer = repos.maps().getById("arena");
+            newer.getCell(1, 0).setSightBlocking(true);
+            repos.maps().save(newer);
+            map.getCell(4, 0).setPassable(false);
+            Field dirty = battle.getClass().getDeclaredField("dirty");
+            dirty.setAccessible(true);
+            dirty.setBoolean(battle, true);
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
+            button(stage, "Close").fire();
+            assertTrue(stage.isShowing());
+            assertTrue(dirty.getBoolean(battle));
+            assertFalse(map.getCell(4, 0).isPassable());
+            assertTrue(repos.maps().getById("arena").getCell(4, 0).isPassable());
+            assertEquals(Boolean.TRUE, repos.maps().getById("arena").getCell(1, 0).getSightBlocking());
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
+            var close = new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST);
+            stage.getOnCloseRequest().handle(close);
+            assertTrue(close.isConsumed());
+            assertTrue(stage.isShowing());
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
+            button(stage, "Discard & Close").fire();
+            assertFalse(stage.isShowing());
+        });
+    }
+
     private interface Check { void run(BattleMapWindow battle, GameMap map, Stage stage) throws Exception; }
 
     private void runBattle(Check check) throws Exception {

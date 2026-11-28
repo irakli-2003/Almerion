@@ -4,7 +4,9 @@ import com.dnd.model.interfaces.Printable;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -34,7 +36,19 @@ public class GameMap implements Printable {
     private String musicPlaylistId;
     private InitiativePosition initiativePosition;
     @JsonIgnore
-    private transient volatile Runnable visibilityMutationGuard;
+    private transient volatile VisibilityGuard visibilityMutationGuard;
+
+    static final class VisibilityGuard {
+        private volatile Runnable check;
+
+        VisibilityGuard(Runnable check) { this.check = check; }
+        boolean active() { return check != null; }
+        void requireMutation() {
+            Runnable current = check;
+            if (current != null) current.run();
+        }
+        void release() { check = null; }
+    }
 
     public record InitiativePosition(String actorId, int round) { }
 
@@ -121,7 +135,7 @@ public class GameMap implements Printable {
 
     public void setGrid(List<List<GridCell>> grid) {
         requireVisibilityMutation();
-        this.grid = grid != null ? grid : new ArrayList<>();
+        replaceGrid(grid != null ? grid : new ArrayList<>());
     }
 
     /**
@@ -131,19 +145,57 @@ public class GameMap implements Printable {
     public synchronized Runnable guardVisibilityMutations(Runnable guard) {
         Objects.requireNonNull(guard);
         if (visibilityMutationGuard != null) throw new IllegalStateException("Map mutations are already guarded.");
-        Runnable installed = () -> guard.run();
+        VisibilityGuard installed = new VisibilityGuard(guard);
+        attachCells(grid, installed);
         visibilityMutationGuard = installed;
         return () -> {
             synchronized (this) {
-                if (visibilityMutationGuard == installed) visibilityMutationGuard = null;
+                if (visibilityMutationGuard == installed) {
+                    installed.release();
+                    visibilityMutationGuard = null;
+                    for (List<GridCell> row : grid)
+                        if (row != null) for (GridCell cell : row)
+                            if (cell != null) cell.detachVisibilityGuard(installed);
+                }
             }
         };
     }
 
     /** Checks the guard before an operation that also changes non-map state. */
     public void requireVisibilityMutation() {
-        Runnable guard = visibilityMutationGuard;
-        if (guard != null) guard.run();
+        VisibilityGuard guard = visibilityMutationGuard;
+        if (guard != null) guard.requireMutation();
+    }
+
+    private static Map<GridCell, Boolean> cells(List<List<GridCell>> rows) {
+        Map<GridCell, Boolean> result = new IdentityHashMap<>();
+        for (List<GridCell> row : rows)
+            if (row != null) for (GridCell cell : row) if (cell != null) result.put(cell, Boolean.TRUE);
+        return result;
+    }
+
+    private static void attachCells(List<List<GridCell>> rows, VisibilityGuard guard) {
+        List<GridCell> attached = new ArrayList<>();
+        try {
+            for (List<GridCell> row : rows)
+                if (row != null) for (GridCell cell : row)
+                    if (cell != null && cell.attachVisibilityGuard(guard)) attached.add(cell);
+        } catch (RuntimeException | Error failure) {
+            for (GridCell cell : attached) cell.detachVisibilityGuard(guard);
+            throw failure;
+        }
+    }
+
+    private void replaceGrid(List<List<GridCell>> replacement) {
+        VisibilityGuard guard = visibilityMutationGuard;
+        if (guard != null) {
+            Map<GridCell, Boolean> next = cells(replacement);
+            attachCells(replacement, guard);
+            for (List<GridCell> row : grid)
+                if (row != null) for (GridCell cell : row)
+                    if (cell != null && !next.containsKey(cell)) cell.detachVisibilityGuard(guard);
+        }
+        grid = replacement;
     }
 
     public List<MapLayer> getLayers() { return layers; }
@@ -217,7 +269,7 @@ public class GameMap implements Printable {
             }
             resized.add(newRow);
         }
-        this.grid = resized;
+        replaceGrid(resized);
     }
 
     public GridCell getCell(int x, int y) {

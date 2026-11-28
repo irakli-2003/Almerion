@@ -171,6 +171,46 @@ public class LiveMapDraftsTest {
         }
     }
 
+    @Test public void gridCellOwnershipTracksReplacementRepairAndRelease() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        repos.maps().add(new GameMap("first", "First", 2, 1));
+        repos.maps().add(new GameMap("second", "Second", 2, 1));
+        var first = LiveMapDrafts.acquire(repos, "first");
+        var second = LiveMapDrafts.acquire(repos, "second");
+        var map = first.map();
+        var removed = map.getCell(0, 0);
+        var kept = map.getCell(1, 0);
+        var added = new com.dnd.model.world.map.GridCell();
+        var foreign = second.map().getCell(0, 0);
+        var unused = new com.dnd.model.world.map.GridCell();
+        try {
+            onFx(() -> {
+                assertThrows(IllegalStateException.class, () -> first.mutateVisibility(
+                    () -> map.setGrid(java.util.List.of(java.util.List.of(unused, foreign)))));
+                assertSame(removed, map.getCell(0, 0));
+                unused.setSightBlocking(false);
+                first.mutateVisibility(() -> map.setGrid(java.util.List.of(java.util.List.of(added, kept))));
+                removed.setSightBlocking(true);
+                assertThrows(IllegalStateException.class, () -> added.setSightBlocking(true));
+                assertThrows(IllegalStateException.class, () -> kept.setSightBlocking(true));
+                first.mutateVisibility(() -> {
+                    map.setWidth(3);
+                    map.ensureGridSize();
+                    added.setSightBlocking(false);
+                    map.getCell(2, 0).setSightBlocking(true);
+                });
+                assertThrows(IllegalStateException.class, () -> map.getCell(2, 0).setSightBlocking(false));
+            });
+            first.save();
+            assertEquals(Boolean.FALSE, repos.maps().getById("first").getCell(0, 0).getSightBlocking());
+            assertEquals(Boolean.TRUE, repos.maps().getById("first").getCell(2, 0).getSightBlocking());
+            first.release();
+            added.setSightBlocking(true);
+        } finally {
+            if (LiveMapDrafts.hasOpen(temp.getRoot().toPath())) second.release();
+        }
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);
@@ -204,7 +244,7 @@ public class LiveMapDraftsTest {
         var repos = new CampaignRepositories(root);
         repos.maps().add(new GameMap("map", "Map", 2, 2));
         var draft = LiveMapDrafts.acquire(repos, "map");
-        draft.map().getCell(0, 0).setSightBlocking(true);
+        onFx(() -> draft.mutateVisibility(() -> draft.map().getCell(0, 0).setSightBlocking(true)));
         Path file = new CampaignPaths(root).mapsFile();
         var mapper = JsonMappers.create();
         var external = mapper.readTree(Files.readAllBytes(file));
@@ -235,12 +275,12 @@ public class LiveMapDraftsTest {
         var first = LiveMapDrafts.acquire(repos, "first");
         var second = LiveMapDrafts.acquire(repos, "second");
         try {
-            first.map().getCell(0, 0).setSightBlocking(true);
+            onFx(() -> first.mutateVisibility(() -> first.map().getCell(0, 0).setSightBlocking(true)));
             first.save();
             assertEquals("preserved", mapper.readTree(Files.readAllBytes(file))
                 .path("maps").get(1).path("futureField").asText());
             second.requireCurrent();
-            second.map().getCell(1, 0).setSightBlocking(true);
+            onFx(() -> second.mutateVisibility(() -> second.map().getCell(1, 0).setSightBlocking(true)));
             second.save();
         } finally {
             first.release();

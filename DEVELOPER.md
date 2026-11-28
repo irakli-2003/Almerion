@@ -317,6 +317,13 @@ clean draft leaves the registry. Guarded methods do not themselves notify the
 other window; a caller must still invoke `Draft.changed` after a successful
 mutation.
 
+Cells in the attached grid also guard sight classification and their occupant
+setter/add/remove methods. Guarded grid replacement and repair attach new cells
+and detach removed cells; a cell already owned by another live draft is rejected
+before replacement. Cells from independent maps are not guarded. Direct edits
+to the exposed row or occupant lists can bypass ownership tracking, however;
+a cell inserted through a raw list is not automatically guarded.
+
 The current visibility calculation reads grid dimensions, sight classifications,
 player identity, position and occupants, and sight settings. The UI's known
 writes to these fields use the boundary, including `TurnHistory.restore`;
@@ -324,7 +331,7 @@ separate repository-loaded map forms and CLI pages do not share the draft and
 their persistent writes are guarded. Passability, terrain, artwork, map links,
 initiative and sheet/combat synchronization also mutate draft state but do not
 currently change this coordinate calculation. Mutable grid/row and occupant
-lists, `GridCell` setters, token setters and mutable `Position` objects can still
+lists, other `GridCell` setters, token setters and mutable `Position` objects can still
 bypass the boundary, as can other `GameMap` state. Complete enforcement needs
 ownership-aware encapsulation of the entire mutable object graph and its
 lifecycle; guarding these map methods is not a substitute. Future writers and

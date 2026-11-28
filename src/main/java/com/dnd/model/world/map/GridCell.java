@@ -19,6 +19,8 @@ public class GridCell {
     private TerrainType terrain = TerrainType.NORMAL;
     private Effect effect;
     private List<MapObject> occupants = new ArrayList<>();
+    @JsonIgnore
+    private transient volatile GameMap.VisibilityGuard visibilityGuard;
 
     public GridCell() {
     }
@@ -41,6 +43,7 @@ public class GridCell {
     }
 
     public void setSightBlocking(Boolean sightBlocking) {
+        requireVisibilityMutation();
         this.sightBlocking = sightBlocking;
     }
 
@@ -66,15 +69,35 @@ public class GridCell {
     }
 
     public void setOccupants(List<MapObject> occupants) {
+        requireVisibilityMutation();
         this.occupants = occupants != null ? occupants : new ArrayList<>();
     }
 
     public void addOccupant(MapObject object) {
+        requireVisibilityMutation();
         occupants.add(object);
     }
 
     public boolean removeOccupant(MapObject object) {
+        requireVisibilityMutation();
         return occupants.remove(object);
+    }
+
+    synchronized boolean attachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard == guard) return false;
+        if (visibilityGuard != null && visibilityGuard.active())
+            throw new IllegalStateException("A grid cell already belongs to another live map draft.");
+        visibilityGuard = guard;
+        return true;
+    }
+
+    synchronized void detachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard == guard) visibilityGuard = null;
+    }
+
+    private void requireVisibilityMutation() {
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        if (guard != null) guard.requireMutation();
     }
 
     /**

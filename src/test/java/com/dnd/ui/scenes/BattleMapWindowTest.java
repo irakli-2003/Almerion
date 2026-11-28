@@ -38,7 +38,7 @@ public class BattleMapWindowTest {
         runBattle((battle, map, battleStage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
             Stage primary = session.primaryStage();
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
             session.setActiveMapId(map.getId());
@@ -66,7 +66,7 @@ public class BattleMapWindowTest {
     @Test public void openingEditorInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
         runBattle((battle, map, stage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
@@ -91,7 +91,7 @@ public class BattleMapWindowTest {
 
     @Test public void reentrantVisibilityOperationsAreRejectedBeforeMutation() throws Exception {
         runBattle((battle, map, stage) -> {
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
@@ -124,7 +124,7 @@ public class BattleMapWindowTest {
     @Test public void directMapMutationIsRejectedBeforeChangingTheSharedWindows() throws Exception {
         runBattle((battle, map, stage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
             session.setActiveMapId(map.getId());
@@ -138,6 +138,12 @@ public class BattleMapWindowTest {
             Label status = (Label) scene.lookup("#character-sight-preview-status");
             assertTrue(status.getText().contains("Dark cells"));
 
+            var cell = map.getCell(0, 0);
+            assertThrows(IllegalStateException.class, () -> cell.setSightBlocking(true));
+            assertEquals(Boolean.FALSE, cell.getSightBlocking());
+            assertFalse(status.getText().contains("Dark cells"));
+            ((Button) scene.lookup("#character-sight-preview")).fire();
+            assertTrue(status.getText().contains("Dark cells"));
             assertThrows(IllegalStateException.class, () -> map.moveObject(player, 1, 2));
             assertEquals(2, player.getPosition().getX());
             assertTrue(map.getCell(2, 2).getOccupants().contains(player));
@@ -149,6 +155,9 @@ public class BattleMapWindowTest {
             assertThrows(IllegalStateException.class, () -> map.setHeight(2));
             assertThrows(IllegalStateException.class, () -> map.setGrid(new ArrayList<>()));
             assertThrows(IllegalStateException.class, map::ensureGridSize);
+            assertThrows(IllegalStateException.class, () -> cell.addOccupant(new PlayerToken()));
+            assertThrows(IllegalStateException.class, () -> cell.removeOccupant(player));
+            assertThrows(IllegalStateException.class, () -> cell.setOccupants(new ArrayList<>()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> map.setId("other")));
             assertEquals("arena", map.getId());
@@ -161,7 +170,7 @@ public class BattleMapWindowTest {
 
     @Test public void visibilityBoundaryRevokesBeforeFailureConflictAndRelease() throws Exception {
         runBattle((battle, map, stage) -> {
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
@@ -250,7 +259,7 @@ public class BattleMapWindowTest {
         runBattle((battle, map, battleStage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
             Stage primary = session.primaryStage();
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
             player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
@@ -293,6 +302,13 @@ public class BattleMapWindowTest {
 
     private static Path sessionRoot(BattleMapWindow battle) throws Exception {
         return ((UiSession) field(battle, "uiSession")).campaignRoot();
+    }
+
+    private static void classifyGrid(BattleMapWindow battle, GameMap map) throws Exception {
+        var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+        draft.mutateVisibility(() -> {
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+        });
     }
 
     @Test public void editorAddedPlayerUsesLatestSheetBeforeBattleSave() throws Exception {
@@ -691,7 +707,7 @@ public class BattleMapWindowTest {
             TokenSupport.combatOf(second).applyDamage(8);
             history.record(map, rabbit, 2);
             ((com.dnd.model.combat.InitiativeTracker) field(battle, "initiative")).restore(rabbit, 2);
-            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            classifyGrid(battle, map);
             ((PlayerToken) first).setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             Object visibilityOwner = new Object();

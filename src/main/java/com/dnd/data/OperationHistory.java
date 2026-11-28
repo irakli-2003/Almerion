@@ -31,6 +31,7 @@ public final class OperationHistory {
     private record Subject(String map, String id) { }
     private record Source(Path file, JsonNode json, String privateRaw, String revision) { }
     private static final Object LOCK = new Object();
+    static Object catalogueLock() { return LOCK; }
     private static final int LIMIT = 500;
     private static final Set<String> VITALS = Set.of("maxHitPoints", "currentHitPoints", "maxMana",
         "currentMana", "activeEffects");

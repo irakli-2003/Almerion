@@ -148,6 +148,53 @@ public abstract class BaseScene {
         return b;
     }
 
+    protected boolean saveMapCopy(com.dnd.data.MapRepository maps, com.dnd.model.world.map.GameMap map) {
+        var dialog = new javafx.scene.control.TextInputDialog(map.getName() + " (recovery copy)");
+        dialog.setTitle("Save map copy");
+        dialog.setHeaderText("Save these unsaved edits as a separate GM map. The original is not changed.");
+        styleDialog(dialog);
+        var name = dialog.showAndWait();
+        if (name.isEmpty()) return false;
+        try {
+            maps.saveCopy(map, name.get());
+            var notice = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+                "Saved a separate map copy. Review it before using it.", javafx.scene.control.ButtonType.OK);
+            styleDialog(notice);
+            notice.showAndWait();
+            return true;
+        } catch (RuntimeException e) {
+            showError("Could not save map copy", e);
+            return false;
+        }
+    }
+
+    protected boolean saveMapCopy(com.dnd.data.LiveMapDrafts.Draft draft) {
+        var dialog = new javafx.scene.control.TextInputDialog(draft.map().getName() + " (recovery copy)");
+        dialog.setTitle("Save map copy");
+        dialog.setHeaderText("Save these unsaved edits as a separate GM map. The original is not changed.");
+        styleDialog(dialog);
+        var name = dialog.showAndWait();
+        if (name.isEmpty()) return false;
+        try {
+            draft.saveCopy(name.get());
+            showInfo("Map copy saved", "Saved a separate map copy. Review it before using it.");
+            return true;
+        } catch (RuntimeException error) {
+            showError("Could not save map copy", error);
+            return false;
+        }
+    }
+
+    protected static boolean isMapRecoveryEvent(javafx.event.Event event) {
+        Object target = event.getTarget();
+        if (!(target instanceof javafx.scene.Node node)) return false;
+        for (javafx.scene.Node current = node; current != null; current = current.getParent()) {
+            if ("shared-map-recovery".equals(current.getId()) || "shared-map-export".equals(current.getId()))
+                return true;
+        }
+        return false;
+    }
+
     protected TextField textField(String prompt) {
         TextField tf = new TextField();
         tf.setPromptText(prompt);
@@ -278,6 +325,10 @@ public abstract class BaseScene {
         alert.setHeaderText("Shared map conflict");
         styleDialog(alert);
         if (alert.showAndWait().orElse(javafx.scene.control.ButtonType.OK) != export) return;
+        exportMapDraft(draft);
+    }
+
+    protected void exportMapDraft(com.dnd.data.LiveMapDrafts.Draft draft) {
         var chooser = new javafx.stage.FileChooser();
         chooser.setTitle("Export map draft");
         chooser.setInitialFileName("map-draft.json");

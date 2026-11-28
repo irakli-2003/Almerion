@@ -1,5 +1,6 @@
 package com.dnd.ui;
 
+import com.dnd.data.CampaignFileLimit;
 import javafx.scene.image.Image;
 import java.io.*;
 import java.lang.ref.SoftReference;
@@ -32,7 +33,7 @@ public final class ImageStore {
         Path dir = campaignRoot.resolve("images").resolve(category);
         Files.createDirectories(dir);
         Path dest = dir.resolve(entityId + "." + ext);
-        Files.copy(sourceFile.toPath(), dest, StandardCopyOption.REPLACE_EXISTING);
+        CampaignFileLimit.copy(sourceFile.toPath(), dest, StandardCopyOption.REPLACE_EXISTING);
         return campaignRoot.relativize(dest).toString().replace('\\', '/');
     }
 

@@ -37,21 +37,90 @@ public class WorldMapsTest {
     }
 
     @Test
-    public void editorLayoutSavesPinsButPreservesTheCurrentPartyPosition() {
+    public void editorLayoutRejectsConcurrentPartyChangesAndSavesFreshPins() {
         CampaignRepositories repos = repos();
         WorldMaps worlds = new WorldMaps(repos);
         GameMap world = worlds.ensure().getFirst();
         repos.maps().add(new GameMap("castle", "Castle", 2, 2));
-        GameMap edited = repos.maps().getById(world.getId());
-        edited.linkMap("castle", "Old name", 3, 4);
+        var stale = repos.maps().loadForEditing(world.getId());
+        stale.map().linkMap("castle", "Old name", 3, 4);
         worlds.moveParty(world.getId(), 6, 7);
-        worlds.saveLayout(edited);
+        assertThrows(MapRepository.MapConflictException.class, () -> worlds.saveLayout(stale.map(), stale.revision()));
+        var loaded = repos.maps().loadForEditing(world.getId());
+        GameMap edited = loaded.map();
+        edited.linkMap("castle", "Old name", 3, 4);
+        var revision = worlds.saveLayout(edited, loaded.revision());
         GameMap saved = repos.maps().getById(world.getId());
         assertEquals("Castle", saved.linkAt(3, 4).getName());
         assertEquals(new Position(6, 7), saved.getPartyPosition());
         edited.unlinkAt(3, 4);
-        worlds.saveLayout(edited);
+        worlds.saveLayout(edited, revision);
         assertTrue(repos.maps().getById(world.getId()).getMapLinks().isEmpty());
+    }
+
+    @Test
+    public void autoPlaceRechecksStaleSelectionsAndUsesCurrentNames() {
+        CampaignRepositories repos = repos();
+        WorldMaps worlds = new WorldMaps(repos);
+        GameMap world = worlds.ensure().getFirst();
+        repos.maps().add(new GameMap("keep", "Old Name", 2, 2));
+        repos.maps().add(new GameMap("gone", "Gone", 2, 2));
+        var stale = worlds.unplaced();
+        repos.maps().rename("keep", "New Name");
+        repos.maps().delete("gone");
+        assertEquals(1, worlds.autoPlace(stale, world.getId()));
+        assertEquals("New Name", repos.maps().getById(world.getId()).linkAt(0, 0).getName());
+        assertEquals(1, repos.maps().getById(world.getId()).getMapLinks().size());
+    }
+
+    @Test
+    public void concurrentPartyMoveCannotOverwriteCheckedVisibilityEdit() throws Exception {
+        CampaignRepositories repos = repos();
+        WorldMaps worlds = new WorldMaps(repos);
+        GameMap world = worlds.ensure().getFirst();
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 6; i++) {
+                var loaded = repos.maps().loadForEditing(world.getId());
+                boolean sight = i % 2 == 0;
+                loaded.map().getCell(1, 0).setSightBlocking(sight);
+                var start = new java.util.concurrent.CountDownLatch(1);
+                var edit = executor.submit(() -> {
+                    start.await();
+                    try {
+                        repos.maps().saveIfUnchanged(loaded.map(), loaded.revision(), true);
+                        return true;
+                    } catch (MapRepository.MapConflictException conflict) {
+                        return false;
+                    }
+                });
+                int x = i % 2;
+                var move = executor.submit(() -> { start.await(); worlds.moveParty(world.getId(), x, 1); return null; });
+                start.countDown();
+                boolean saved = edit.get();
+                move.get();
+                GameMap stored = repos.maps().getById(world.getId());
+                assertEquals(new Position(x, 1), stored.getPartyPosition());
+                if (saved) assertEquals(Boolean.valueOf(sight), stored.getCell(1, 0).getSightBlocking());
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void renameTouchesOnlyCurrentMapAndRejectsDeletion() {
+        CampaignRepositories repos = repos();
+        repos.maps().add(new GameMap("map", "Old Name", 2, 1));
+        GameMap newer = repos.maps().getById("map");
+        newer.getCell(1, 0).setSightBlocking(true);
+        repos.maps().save(newer);
+        repos.maps().rename("map", "New Name");
+        assertEquals("New Name", repos.maps().getById("map").getName());
+        assertEquals(Boolean.TRUE, repos.maps().getById("map").getCell(1, 0).getSightBlocking());
+        repos.maps().delete("map");
+        assertThrows(MapRepository.MapConflictException.class, () -> repos.maps().rename("map", "Again"));
+        assertNull(repos.maps().getById("map"));
     }
 
     @Test

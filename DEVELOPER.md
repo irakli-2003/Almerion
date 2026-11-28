@@ -292,9 +292,9 @@ host-only metadata and directory records are not publicly readable. Legacy token
 Host demotion or campaign deletion also stops further snapshot reads immediately; previously
 downloaded plaintext cannot be revoked.
 
-Online projector publication is disabled. The local projector still attempts to clear any
-previously published frame on open and close; previously published frames expire after 15 seconds.
-The Firebase projector publication API also rejects writes; do not re-enable it until
+Online projector publication and reads are disabled. The local projector still attempts to clear
+previously published frames on open and close; older clients may still see an uncleared frame.
+The Firebase projector publication API rejects writes; do not re-enable it until
 cross-process map-write exclusivity and player visibility are addressed.
 
 `node src\test\firebase\cloud-rules.mjs` exercises the combined deployed rules against the
@@ -470,7 +470,8 @@ credentials or custom provider addresses. To configure SMTP:
   world map and removes pins pointing at a deleted map.
 - `LiveMapDrafts` holds one JavaFX-thread-owned mutable map per campaign/map ID, retains dirty
   drafts after navigation, shares a checked save baseline, and blocks supported in-process map
-  writes, joined-session hydration, sync, import, restore and action undo until drafts close. Battle registers a save hook
+  writes (except recovery copies), joined-session hydration, sync, import, restore and action undo
+  until drafts close. Battle registers a save hook
   for initiative and sheet sync. Either window saves the complete draft. Rewind keeps its normal
   creature snapshot semantics and explicitly warns about editor token changes.
   Drafts are memory-only. External processes and older app instances do not participate in the

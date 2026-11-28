@@ -319,8 +319,12 @@ To stop syncing a campaign, use **Sync with GitHub… → Stop Syncing**. **Unli
 GitHub sign-in from this computer. Your sign-in is stored only on this computer (encrypted for
 your Windows user) and is never put into a campaign folder.
 
-**Large music, images and other files:** files larger than **100 MiB** stay in your campaign
-folder but are excluded before Git staging/upload. A small checksummed manifest syncs instead.
+**File size limit:** Almerion accepts up to **100 MiB per file** when adding campaign assets,
+regardless of file type. This also applies to audio downloaded from links.
+
+**Existing oversized files:** files larger than **100 MiB** already on disk (including those
+restored from a complete campaign export) stay in your campaign folder but are excluded before
+Git staging/upload. A small checksummed manifest syncs instead.
 After syncing, Almerion lists files that were not uploaded, or are missing/different on this
 device. Choose **Ignore and Continue** to leave them alone, or **Copy Files to Folder…** to
 create one new transfer folder in a location you choose (Desktop by default). Keep that folder's
@@ -864,8 +868,8 @@ draft, including unsaved editor changes. Leaving the editor retains its unsaved 
 for reopening; save it before closing the campaign or using action history. Drafts are not
 recovery files and do not survive a crash or forced exit.
 
-Other in-app map writes, campaign imports, restores and GitHub sync are blocked while a live
-map or retained draft is open. If another program changes or removes the saved map, editing and
+Other in-app map writes (except **Save Copy...**), campaign imports, restores and GitHub sync
+are blocked while a live map or retained draft is open. If another program changes or removes the saved map, editing and
 saving stop without replacing that change; the draft remains in memory. Restore the original
 saved map before resuming and saving, and preserve the external version separately. The conflict
 dialog can export a separate JSON recovery copy; it will not overwrite an existing file.
@@ -881,8 +885,23 @@ edits made in the editor; its confirmation explains this before proceeding.
 - **Draw & Paint:** shapes and painted areas.
 - **Tokens:** place creatures, or **Remove Selected Token**.
 - Mark cells as impassable (walls, furniture, deep water). They show as black.
+- **Sight Classification:** select this GM setup tool, choose **Unclassified**,
+  **Transparent**, or **Opaque**, then click or drag over cells. The temporary
+  overlay marks them `?`, `T`, or `O`. Unclassified cells block sight and remain
+  hidden in the visibility calculation; classification is independent of
+  passability. This does not enable player fog or hide the projector map.
+- For a placed player token, use **Select/Move**, enable **Character sight**,
+  set its range, then use **Character Sight Overrides** to paint reveal or hide
+  cells, or return them to automatic sight. Save the map to keep these settings.
+  **Preview calculated sight** darkens cells outside that token's calculated
+  view for the GM; it does not hide data or share a player-safe map.
+  Overrides persist until cleared, disabled or the token is removed; review
+  them before each scene. They do not yet create a player view.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
+- If another process changed the same saved map, saving is refused. Keep the editor
+  open and use **Save Copy...** to preserve your edits as a separate GM map;
+  review both maps and reapply changes as needed. This is not an automatic merge.
 
 ### World maps
 
@@ -966,10 +985,11 @@ Open it from a map link in your notes, or with **Run Battle**.
   against the target's AC and adds the bonus damage.
 - **Rests:** **Short Rest** and **Long Rest** restore the party's features and resources.
 - **Terrain:** paint difficult ground, water or climbable areas. **Walls** toggles showing them.
-- **📽 Projector:** opens a clean copy of the map, without GM panels or health bars, for a
-  second screen. Selecting a player character in the GM view shares their blue remaining
-  movement grid; selecting a monster or NPC does not share its grid. Online map-image
-  publication is disabled; the projector is local only. **Esc** closes the projector.
+- **📽 Projector:** opens the **entire map without fog of war** on a local second screen,
+  after a confirmation warning. Hidden areas and tokens are visible. Selecting a player
+  character shows their blue remaining movement grid; selecting a monster or NPC does not.
+  Online map sharing is disabled until individual fog-of-war views are available. **Esc**
+  closes the projector.
 - **⚔ Combat Music** and **Map Music:** see [Music](#14-music-and-sound).
 
 ---
@@ -1293,7 +1313,7 @@ the form stays open so you can correct the settings or retry.
 | **An OGG or FLAC file won't add** | Convert it to MP3 or M4A first. |
 | **The update failed** | The app tries again next start. You can also install the latest `.exe` from the [releases page](https://github.com/irakli-2003/Almerion/releases/latest). |
 | **SmartScreen blocks the installer** | Click **More info → Run anyway**. |
-| **The projector shows on the wrong screen** | Drag the *Battle Map - Players* window to the second screen and maximise it. |
+| **The projector shows on the wrong screen** | Drag the *Battle Map - Full Map (No Fog of War)* window to the second screen and maximise it. |
 | **A field shows `(missing)`** | The entry it pointed to was deleted. Pick a new one or leave it. |
 
 ---

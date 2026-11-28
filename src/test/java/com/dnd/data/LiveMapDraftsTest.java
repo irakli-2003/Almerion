@@ -73,6 +73,55 @@ public class LiveMapDraftsTest {
         draft.release();
     }
 
+    @Test public void rawRevisionAndRecoveryCopyPreserveUnknownExternalFields() throws Exception {
+        Path root = temp.getRoot().toPath();
+        var repos = new CampaignRepositories(root);
+        repos.maps().add(new GameMap("map", "Map", 2, 2));
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        draft.map().getCell(0, 0).setSightBlocking(true);
+        Path file = new CampaignPaths(root).mapsFile();
+        var mapper = JsonMappers.create();
+        var external = mapper.readTree(Files.readAllBytes(file));
+        ((ObjectNode) external.path("maps").get(0)).put("futureField", "external");
+        Files.write(file, mapper.writeValueAsBytes(external));
+        assertThrows(IllegalStateException.class, draft::save);
+        GameMap copy = draft.saveCopy("Recovery");
+        var after = mapper.readTree(Files.readAllBytes(file));
+        assertEquals("external", after.path("maps").get(0).path("futureField").asText());
+        assertEquals(Boolean.TRUE, repos.maps().getById(copy.getId()).getCell(0, 0).getSightBlocking());
+        assertThrows(IllegalStateException.class, draft::save);
+        ((ObjectNode) after.path("maps").get(0)).remove("futureField");
+        Files.write(file, mapper.writeValueAsBytes(after));
+        draft.save();
+        draft.release();
+    }
+
+    @Test public void savingOneDraftPreservesOtherDraftsRawRevision() throws Exception {
+        Path root = temp.getRoot().toPath();
+        var repos = new CampaignRepositories(root);
+        repos.maps().add(new GameMap("first", "First", 2, 2));
+        repos.maps().add(new GameMap("second", "Second", 2, 2));
+        Path file = new CampaignPaths(root).mapsFile();
+        var mapper = JsonMappers.create();
+        var catalogue = mapper.readTree(Files.readAllBytes(file));
+        ((ObjectNode) catalogue.path("maps").get(1)).put("futureField", "preserved");
+        Files.write(file, mapper.writeValueAsBytes(catalogue));
+        var first = LiveMapDrafts.acquire(repos, "first");
+        var second = LiveMapDrafts.acquire(repos, "second");
+        try {
+            first.map().getCell(0, 0).setSightBlocking(true);
+            first.save();
+            assertEquals("preserved", mapper.readTree(Files.readAllBytes(file))
+                .path("maps").get(1).path("futureField").asText());
+            second.requireCurrent();
+            second.map().getCell(1, 0).setSightBlocking(true);
+            second.save();
+        } finally {
+            first.release();
+            second.release();
+        }
+    }
+
     @Test public void mapWritersAndDraftsExcludeEachOther() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);

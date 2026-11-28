@@ -20,8 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Player-facing copy of the battle map for a projector or second monitor: only the map and
- * tokens, scaled to fill the screen, with no DM panels, health bars or selection outline.
+ * Unfiltered copy of the battle map for a local projector or second monitor.
  * Movement and ability range previews are mirrored only for player characters.
  */
 public class ProjectorWindow {
@@ -65,7 +64,7 @@ public class ProjectorWindow {
             return;
         }
         stage = new Stage();
-        stage.setTitle("Battle Map - Players");
+        stage.setTitle("Battle Map - Full Map (No Fog of War)");
         Scene scene = new Scene(root, 1280, 720);
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) close();
@@ -86,7 +85,7 @@ public class ProjectorWindow {
         root.heightProperty().addListener((o, a, b) -> redraw());
         stage.show();
         redraw();
-        stopSharing();
+        clearSharedFrame();
     }
 
     public void close() {
@@ -120,6 +119,10 @@ public class ProjectorWindow {
     }
 
     private void stopSharing() {
+        clearSharedFrame();
+    }
+
+    private void clearSharedFrame() {
         var sync = online.get();
         if (sync != null && sync.isHost()) publisher.execute(() -> {
             try {

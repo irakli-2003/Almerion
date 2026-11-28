@@ -37,7 +37,7 @@ public class CliApp {
         return false;
     }
 
-    private static void runLoop(Page landingPage, CliSession session) {
+    static void runLoop(Page landingPage, CliSession session) {
         Page current = landingPage;
         ConsoleIO console = session.getConsole();
 
@@ -53,11 +53,13 @@ public class CliApp {
                 continue;
             }
             if (result.getType() == CommandResolver.ResultType.EXIT) {
+                if (!confirmLeave(current, console)) continue;
                 console.println("Exiting.");
                 break;
             }
             if (result.getType() == CommandResolver.ResultType.BACK) {
                 if (canGoBack) {
+                    if (!confirmLeave(current, console)) continue;
                     current = current.getParent();
                     autoPushIfDmMenu(current, session, console);
                 }
@@ -80,7 +82,7 @@ public class CliApp {
                     console.println("Action failed: " + e.getMessage());
                     continue;
                 }
-                if (target != null) {
+                if (target != null && (target == current || confirmLeave(current, console))) {
                     current = target;
                     autoPushIfDmMenu(current, session, console);
                 }
@@ -88,11 +90,18 @@ public class CliApp {
             }
 
             Page target = command.getTarget();
-            if (target != null) {
+            if (target != null && (target == current || confirmLeave(current, console))) {
                 current = target;
                 autoPushIfDmMenu(current, session, console);
             }
+
         }
+    }
+
+    private static boolean confirmLeave(Page page, ConsoleIO console) {
+        if (!page.hasUnsavedChanges()) return true;
+        console.print("Unsaved map changes will be lost. Type discard to leave: ");
+        return "discard".equalsIgnoreCase(console.readLine().trim());
     }
 
     /**

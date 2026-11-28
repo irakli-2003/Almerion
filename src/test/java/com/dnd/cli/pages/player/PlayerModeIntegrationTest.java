@@ -184,6 +184,31 @@ public class PlayerModeIntegrationTest {
         assertNotNull(reloaded);
     }
 
+    @Test
+    public void stalePlayerMoveKeepsDraftAndDoesNotOverwriteSightSettings() throws Exception {
+        Path root = Files.createTempDirectory("dnd-player-conflict");
+        CampaignRepositories repos = new CampaignRepositories(root);
+        PlayerCharacter character = new PlayerCharacter();
+        character.setId("hero");
+        GameMap map = new GameMap("dungeon", "Dungeon", 3, 3);
+        map.placeObject(new PlayerToken(character), 0, 0);
+        repos.maps().add(map);
+        var loaded = repos.maps().loadForEditing("dungeon");
+        PlayerToken token = findPlayerToken(loaded.map(), "hero");
+        PlayerMapPage page = new PlayerMapPage(loaded, token, repos, 2, null);
+        GameMap newer = repos.maps().getById("dungeon");
+        newer.getCell(2, 2).setSightBlocking(true);
+        repos.maps().save(newer);
+        FakeConsoleIO console = new FakeConsoleIO("1", "0");
+        CliSession session = new CliSession(new CampaignStorage(root.getParent()), console);
+        run(page.getCommands(), "move", session);
+        assertTrue(page.hasUnsavedChanges());
+        assertTrue(console.getAllOutput().contains("failed to save"));
+        assertEquals(new Position(1, 0), token.getPosition());
+        assertEquals(new Position(0, 0), findPlayerToken(repos.maps().getById("dungeon"), "hero").getPosition());
+        assertEquals(Boolean.TRUE, repos.maps().getById("dungeon").getCell(2, 2).getSightBlocking());
+    }
+
     /** Finds the {@link PlayerToken} for the given character id anywhere on the map's grid. */
     private PlayerToken findPlayerToken(GameMap gameMap, String characterId) {
         for (List<com.dnd.model.world.map.GridCell> row : gameMap.getGrid()) {

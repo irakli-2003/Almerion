@@ -44,40 +44,27 @@ public class FirebaseSessionSyncTest {
     }
 
     @Test
-    public void projectorPublicationIsDisabledAndOnlyHostCanClearOldFrames() {
+    public void legacyProjectorFramesCannotBePublishedOrReadButHostCanClearThem() {
         var store = new LocalCloudStore();
         String id = FirebaseSessionSync.generateSessionId();
         String key = FirebaseSessionSync.generateSessionId();
         var host = new FirebaseSessionSync("https://database.example.test", id, key, store, "host", "campaign");
         var player = FirebaseSessionSync.fromToken(host.token());
-        byte[] image = {1, 2, 3, 4};
         host.push("{\"campaign\":\"test\"}");
-        assertThrows(FirebaseSessionSync.SyncException.class, () -> host.publishProjector(image));
-        assertNull(store.get(id + "/projector"));
-        store.put(id + "/projector", SessionCipher.encrypt(System.currentTimeMillis() + ":"
-            + Base64.getEncoder().encodeToString(image), key));
-        String ciphertext = store.get(id + "/projector").asText();
-        assertFalse(ciphertext.contains(Base64.getEncoder().encodeToString(image)));
-        assertArrayEquals(image, FirebaseSessionSync.decodeProjector(SessionCipher.decrypt(ciphertext, key), System.currentTimeMillis()));
-        host.push("{\"campaign\":\"updated\"}");
-        assertEquals(ciphertext, store.get(id + "/projector").asText());
-        assertThrows(FirebaseSessionSync.SyncException.class, () -> player.publishProjector(image));
+        store.put(id + "/projector", "old unsafe frame");
+        var blocked = assertThrows(FirebaseSessionSync.SyncException.class, () -> host.publishProjector(new byte[] {1}));
+        assertEquals(FirebaseSessionSync.PROJECTOR_DISABLED, blocked.getMessage());
+        assertEquals("old unsafe frame", store.get(id + "/projector").asText());
+        assertEquals(FirebaseSessionSync.PROJECTOR_DISABLED,
+            assertThrows(FirebaseSessionSync.SyncException.class, player::pullProjector).getMessage());
+        assertThrows(FirebaseSessionSync.SyncException.class, () -> player.publishProjector(new byte[] {1}));
         assertThrows(FirebaseSessionSync.SyncException.class, player::clearProjector);
         host.clearProjector();
         assertNull(store.get(id + "/projector"));
     }
 
     @Test
-    public void projectorFramesExpireAndRejectMalformedPayloads() {
-        String encoded = Base64.getEncoder().encodeToString(new byte[] {1, 2});
-        assertArrayEquals(new byte[] {1, 2}, FirebaseSessionSync.decodeProjector("10000:" + encoded, 11000));
-        assertNull(FirebaseSessionSync.decodeProjector("10000:" + encoded, 26001));
-        assertNull(FirebaseSessionSync.decodeProjector("20000:" + encoded, 10000));
-        assertThrows(FirebaseSessionSync.SyncException.class, () -> FirebaseSessionSync.decodeProjector("not-a-frame", 10000));
-    }
-
-    @Test
-    public void projectorClearsOldFramesButDoesNotPublishNewOnes() throws Exception {
+    public void localProjectorClearsStaleFramesAndNeverPublishes() throws Exception {
         var ready = new java.util.concurrent.CountDownLatch(1);
         try {
             javafx.application.Platform.startup(() -> {
@@ -92,9 +79,10 @@ public class FirebaseSessionSyncTest {
         String id = FirebaseSessionSync.generateSessionId(), key = FirebaseSessionSync.generateSessionId();
         var host = new FirebaseSessionSync("https://database.example.test", id, key, store, "host", "campaign");
         host.push("{}");
-        store.put(id + "/projector", SessionCipher.encrypt(System.currentTimeMillis() + ":AQID", key));
+        store.put(id + "/projector", "old unsafe frame");
+        var error = new java.util.concurrent.atomic.AtomicReference<String>();
         var window = new com.dnd.ui.scenes.ProjectorWindow(temp.getRoot().toPath(), () -> host,
-            message -> { throw new AssertionError(message); });
+            error::set);
         var opened = new java.util.concurrent.CountDownLatch(1);
         javafx.application.Platform.runLater(() -> {
             window.update(new com.dnd.model.world.map.GameMap("map", "Private name", 10, 10),
@@ -109,6 +97,8 @@ public class FirebaseSessionSyncTest {
             assertNull(store.get(id + "/projector"));
             Thread.sleep(3500);
             assertNull(store.get(id + "/projector"));
+            assertNull(error.get());
+            store.put(id + "/projector", "another unsafe frame");
         } finally {
             var closed = new java.util.concurrent.CountDownLatch(1);
             javafx.application.Platform.runLater(() -> { window.close(); closed.countDown(); });
@@ -117,6 +107,7 @@ public class FirebaseSessionSyncTest {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
         while (store.get(id + "/projector") != null && System.nanoTime() < deadline) Thread.sleep(50);
         assertNull(store.get(id + "/projector"));
+        assertNull(error.get());
     }
 
     @Test

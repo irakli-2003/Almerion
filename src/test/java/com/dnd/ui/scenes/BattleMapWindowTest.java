@@ -82,6 +82,26 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void battleRemovalClearsEditorCharacterSightSelection() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            primary.setScene(scene);
+            primary.show();
+            Canvas editorCanvas = (Canvas) scene.lookup("#map-editor-canvas");
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            assertFalse(scene.lookup("#character-sight-enabled").isDisable());
+            var token = map.getCell(2, 2).getOccupants().getFirst();
+            map.removeObject(token);
+            ((com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft")).changed(battle);
+            assertTrue(scene.lookup("#character-sight-enabled").isDisable());
+            primary.setScene(new Scene(new VBox()));
+        });
+    }
+
     @Test public void conflictPreventsBattleCloseAndKeepsTheDraft() throws Exception {
         runBattle((battle, map, stage) -> {
             var file = new com.dnd.data.CampaignPaths(temp.getRoot().toPath()).mapsFile();
@@ -146,6 +166,12 @@ public class BattleMapWindowTest {
             var color = battleCanvas.snapshot(null, null).getPixelReader().getColor(216, 24);
             assertTrue("The editor's opaque drawing must be visible in the open battle", color.getRed() > .65);
 
+            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
+            ((javafx.scene.control.ChoiceBox<?>) scene.lookup("#sight-classification-brush"))
+                .getSelectionModel().select(2);
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 72, 72));
+            assertEquals(Boolean.TRUE, map.getCell(1, 1).getSightBlocking());
+
             ((ToggleButton) scene.getRoot().lookupAll(".toggle-button").stream()
                 .filter(node -> node instanceof ToggleButton b && b.getText().equals("Passable Toggle"))
                 .findFirst().orElseThrow()).fire();
@@ -155,6 +181,7 @@ public class BattleMapWindowTest {
             button(primary, "Save Map").fire();
             GameMap saved = new CampaignRepositories(session.campaignRoot()).maps().getById(map.getId());
             assertEquals(1, saved.getDrawings().size());
+            assertEquals(Boolean.TRUE, saved.getCell(1, 1).getSightBlocking());
             assertFalse(saved.getCell(1, 0).isPassable());
             assertTrue(saved.getCell(0, 0).getOccupants().isEmpty());
             primary.setScene(new Scene(new VBox()));
@@ -543,6 +570,7 @@ public class BattleMapWindowTest {
 
             var toggle = BattleMapWindow.class.getDeclaredMethod("toggleProjector");
             toggle.setAccessible(true);
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
             toggle.invoke(battle);
             var projected = (com.dnd.ui.MapRenderer.Decorations) field(field(battle, "projector"), "decorations");
             assertEquals(1, projected.reachable[2][1]);
@@ -564,6 +592,23 @@ public class BattleMapWindowTest {
             canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 5.5 * cell, 5.5 * cell));
             render.invoke(battle);
             assertNull(projected.reachable);
+        });
+    }
+
+    @Test public void projectorWarnsBeforeShowingTheFullMap() throws Exception {
+        runBattle((battle, map, stage) -> {
+            var toggle = BattleMapWindow.class.getDeclaredMethod("toggleProjector");
+            toggle.setAccessible(true);
+            AtomicReference<String> warning = new AtomicReference<>();
+            Platform.runLater(() -> {
+                var pane = dialogPane(stage);
+                warning.set(pane.getContentText());
+                ((Button) pane.lookupButton(ButtonType.CANCEL)).fire();
+            });
+            toggle.invoke(battle);
+            assertTrue(warning.get().contains("entire map"));
+            assertTrue(warning.get().contains("no fog of war"));
+            assertFalse(((ProjectorWindow) field(battle, "projector")).isShowing());
         });
     }
 
@@ -685,6 +730,31 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void newerMapBlocksBattleCloseAndPreservesBattleDraft() throws Exception {
+        runBattle((battle, map, stage) -> {
+            CampaignRepositories repos = new CampaignRepositories(temp.getRoot().toPath());
+            var file = new com.dnd.data.CampaignPaths(temp.getRoot().toPath()).mapsFile();
+            byte[] original = java.nio.file.Files.readAllBytes(file);
+            var mapper = com.dnd.data.JsonMappers.create();
+            var external = mapper.readTree(original);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)
+                .path("grid").get(0).get(1)).put("sightBlocking", true);
+            java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
+            map.getCell(4, 0).setPassable(false);
+            Field dirty = battle.getClass().getDeclaredField("dirty");
+            dirty.setAccessible(true);
+            dirty.setBoolean(battle, true);
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
+            button(stage, "Close").fire();
+            assertTrue(stage.isShowing());
+            assertTrue(dirty.getBoolean(battle));
+            assertFalse(map.getCell(4, 0).isPassable());
+            assertTrue(repos.maps().getById("arena").getCell(4, 0).isPassable());
+            assertEquals(Boolean.TRUE, repos.maps().getById("arena").getCell(1, 0).getSightBlocking());
+            java.nio.file.Files.write(file, original);
+        });
+    }
+
     private interface Check { void run(BattleMapWindow battle, GameMap map, Stage stage) throws Exception; }
 
     private void runBattle(Check check) throws Exception {
@@ -791,7 +861,7 @@ public class BattleMapWindowTest {
 
     private static DialogPane dialogPane(Stage owner) {
         return new ArrayList<>(Window.getWindows()).stream()
-            .filter(w -> w != owner && w.getScene() != null && w.getScene().getRoot() instanceof DialogPane)
+            .filter(w -> w != owner && w.isShowing() && w.getScene() != null && w.getScene().getRoot() instanceof DialogPane)
             .map(w -> (DialogPane) w.getScene().getRoot()).findFirst().orElseThrow();
     }
 

@@ -6,6 +6,8 @@ import com.dnd.cli.core.ConsoleIO;
 import com.dnd.cli.core.Page;
 import com.dnd.cli.pages.MapRenderer;
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.MapRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.dnd.model.character.CharacterRace;
 import com.dnd.model.character.PlayerCharacter;
 import com.dnd.model.combat.Damage;
@@ -44,9 +46,12 @@ public class PlayerMapPage implements Page {
     private final CampaignRepositories repos;
     private final int visionRadius;
     private final Page parent;
+    private JsonNode revision;
+    private boolean unsaved;
 
-    public PlayerMapPage(GameMap map, PlayerToken token, CampaignRepositories repos, int visionRadius, Page parent) {
-        this.map = map;
+    public PlayerMapPage(MapRepository.LoadedMap loaded, PlayerToken token, CampaignRepositories repos, int visionRadius, Page parent) {
+        this.map = loaded.map();
+        this.revision = loaded.revision();
         this.token = token;
         this.repos = repos;
         this.visionRadius = visionRadius;
@@ -68,8 +73,11 @@ public class PlayerMapPage implements Page {
         sb.append("Your position: ").append(token.getPosition())
           .append("   Speed: ").append(speedCells()).append(" squares/turn\n");
         sb.append("Symbols: P=Player  N=NPC  M=Monster  B=Beast  i=Item  #=Wall  .=Open  *=Effect  (blank)=Unseen");
+        if (unsaved) sb.append("\nUNSAVED draft: tell the GM; retry save or explicitly discard when leaving.");
         return sb.toString();
     }
+
+    @Override public boolean hasUnsavedChanges() { return unsaved; }
 
     @Override
     public Page getParent() {
@@ -84,7 +92,8 @@ public class PlayerMapPage implements Page {
             new CommandSpec("pickup",   "Pick up a pickable item on your cell",   this::handlePickup),
             new CommandSpec("drop",     "Drop a carried item",                   this::handleDrop),
             new CommandSpec("carrying", "List items you're currently carrying",  this::handleCarrying),
-            new CommandSpec("cast",     "Cast a spell/ability at a target",      this::handleCast)
+            new CommandSpec("cast",     "Cast a spell/ability at a target",      this::handleCast),
+            new CommandSpec("save",     "Retry saving the map",                  this::handleSave)
         );
     }
 
@@ -156,8 +165,7 @@ public class PlayerMapPage implements Page {
         try {
             MapItemToken picked = items.get(idx);
             token.pickUp(map, picked);
-            save(console);
-            console.println("Picked up " + picked.getItem() + ".");
+            if (save(console)) console.println("Picked up " + picked.getItem() + ".");
         } catch (Exception e) {
             console.println("Cannot pick up: " + e.getMessage());
         }
@@ -185,8 +193,7 @@ public class PlayerMapPage implements Page {
         try {
             MapItemToken dropped = carried.get(idx);
             token.drop(map, dropped);
-            save(console);
-            console.println("Dropped " + dropped.getItem() + ".");
+            if (save(console)) console.println("Dropped " + dropped.getItem() + ".");
         } catch (Exception e) {
             console.println("Cannot drop: " + e.getMessage());
         }
@@ -387,11 +394,20 @@ public class PlayerMapPage implements Page {
         }
     }
 
-    private void save(ConsoleIO console) {
+    private Page handleSave(CliSession session) {
+        if (save(session.getConsole())) session.getConsole().println("Map saved.");
+        return this;
+    }
+
+    private boolean save(ConsoleIO console) {
         try {
-            repos.maps().update(map);
-        } catch (Exception e) {
+            revision = repos.maps().saveIfUnchanged(map, revision, false);
+            unsaved = false;
+            return true;
+        } catch (RuntimeException e) {
+            unsaved = true;
             console.println("Warning: failed to save map changes: " + e.getMessage());
+            return false;
         }
     }
 }

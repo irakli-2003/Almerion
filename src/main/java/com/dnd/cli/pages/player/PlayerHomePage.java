@@ -216,9 +216,14 @@ public class PlayerHomePage implements Page {
         for (GameMap map : repos.maps().list()) {
             PlayerToken token = findToken(map, pc.getId());
             if (token != null) {
+                var loaded = repos.maps().loadForEditing(map.getId());
+                if (loaded == null || (token = findToken(loaded.map(), pc.getId())) == null) {
+                    console.println("Your character is no longer on that map. Reopen the map list.");
+                    return this;
+                }
                 CharacterRace race = repos.races().getById(pc.getRaceId());
                 int visionRadius = PlayerModeSupport.speedCells(race) + 2; // see a bit further than you can move in one turn
-                return new PlayerMapPage(map, token, repos, visionRadius, this);
+                return new PlayerMapPage(loaded, token, repos, visionRadius, this);
             }
         }
         console.println("Your character has not been placed on any map yet. Ask your GM to add you to one.");

@@ -40,12 +40,12 @@ public final class LiveMapDrafts {
         Draft draft = maps.get(id);
         if (draft == null) {
             try {
-                GameMap map = repository.getById(id);
-                if (map == null) {
+                MapRepository.LoadedMap loaded = repository.loadForEditing(id);
+                if (loaded == null) {
                     if (maps.isEmpty()) DRAFTS.remove(root);
                     return null;
                 }
-                draft = new Draft(root, repos, map);
+                draft = new Draft(root, repos, loaded.map(), loaded.revision());
                 maps.put(id, draft);
             } catch (RuntimeException failure) {
                 if (maps.isEmpty()) DRAFTS.remove(root);
@@ -114,15 +114,15 @@ public final class LiveMapDrafts {
         private final Map<Object, Runnable> listeners = new IdentityHashMap<>();
         private final Map<Object, Runnable> saveHooks = new IdentityHashMap<>();
         private JsonNode baseline;
-        private GameMap expected;
+        private JsonNode expected;
         private int references;
 
-        private Draft(Path root, CampaignRepositories repos, GameMap map) {
+        private Draft(Path root, CampaignRepositories repos, GameMap map, JsonNode revision) {
             this.root = root;
             this.repos = repos;
             this.map = map;
             baseline = JsonMappers.create().valueToTree(map);
-            expected = copy(map);
+            expected = revision;
         }
 
         public GameMap map() { return map; }
@@ -157,12 +157,21 @@ public final class LiveMapDrafts {
             if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
             SAVING.set(new SavePermit(this));
             try {
-                repos.maps().saveDraft(expected, map);
+                expected = repos.maps().saveDraft(map, expected);
             } finally {
                 SAVING.remove();
             }
             baseline = JsonMappers.create().valueToTree(map);
-            expected = copy(map);
+        }
+
+        public GameMap saveCopy(String name) {
+            if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
+            SAVING.set(new SavePermit(this));
+            try {
+                return repos.maps().saveDraftCopy(map, name);
+            } finally {
+                SAVING.remove();
+            }
         }
 
         public void requireCurrent() {
@@ -171,9 +180,7 @@ public final class LiveMapDrafts {
                 throw new IllegalStateException("The saved map catalogue is missing or inaccessible. The draft is retained.");
             }
 
-            GameMap current = repos.maps().getById(map.getId());
-            if (current == null || !JsonMappers.create().valueToTree(expected)
-                    .equals(JsonMappers.create().valueToTree(current))) {
+            if (!repos.maps().isCurrent(map.getId(), expected)) {
                 throw new IllegalStateException("The saved map changed outside this window. The draft is retained; restore the previous saved map before saving, or copy your edits elsewhere.");
             }
         }
@@ -200,8 +207,5 @@ public final class LiveMapDrafts {
             }
         }
 
-        private static GameMap copy(GameMap map) {
-            return JsonMappers.create().convertValue(JsonMappers.create().valueToTree(map), GameMap.class);
-        }
     }
 }

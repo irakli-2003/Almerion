@@ -1,6 +1,7 @@
 package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.MapRepository;
 import com.dnd.model.character.CharacterClass;
 import com.dnd.model.character.CharacterRace;
 import com.dnd.ui.*;
@@ -32,7 +33,20 @@ public class EntityDetailScene extends BaseScene {
         // Entity List), so Back must return there too - otherwise it lands on the redundant
         // bare player list, which is otherwise unreachable and thus indistinguishable from a bug.
         SceneType backTarget = cat == EntityCategory.PLAYER ? SceneType.DM_MENU : SceneType.ENTITY_LIST;
-        root.getChildren().add(backBar(backTarget));
+        boolean[] mapSaveFailed = {false};
+        HBox back = backBar(backTarget);
+        ((Button) back.getChildren().getFirst()).setOnAction(e -> {
+            if (mapSaveFailed[0]) {
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "These map edits have not been saved. Save a copy first, or discard them and leave.",
+                    ButtonType.CANCEL, ButtonType.OK);
+                confirm.setHeaderText("Discard unsaved map edits?");
+                styleDialog(confirm);
+                if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+            }
+            uiSession.getRouter().goTo(backTarget);
+        });
+        root.getChildren().add(back);
 
         ScrollPane scroll = new ScrollPane();
         scroll.setFitToWidth(true);
@@ -45,7 +59,10 @@ public class EntityDetailScene extends BaseScene {
         content.getChildren().add(title(isNew ? "New " + catLabel : "Edit " + catLabel));
 
         CampaignRepositories repos = new CampaignRepositories(uiSession.campaignRoot());
-        Object entity = isNew ? null : getEntity(repos, cat, entityId);
+        MapRepository.LoadedMap mapLoad = !isNew && cat == EntityCategory.MAP
+            ? repos.maps().loadForEditing(entityId) : null;
+        Object entity = isNew ? null : cat == EntityCategory.MAP
+            ? (mapLoad == null ? null : mapLoad.map()) : getEntity(repos, cat, entityId);
 
         ImageView imageView = new ImageView();
         // Portraits are the point of a character page; never let them shrink to a thumbnail.
@@ -155,9 +172,15 @@ public class EntityDetailScene extends BaseScene {
                     if (target instanceof com.dnd.model.world.map.GameMap gm) {
                         gm.ensureGridSize();
                     }
-                    saveEntity(repos, cat, target);
+                    if (cat == EntityCategory.MAP && !isNew) {
+                        if (mapLoad == null) throw new MapRepository.MapConflictException();
+                        repos.maps().saveIfUnchanged((com.dnd.model.world.map.GameMap) target, mapLoad.revision(), false);
+                    } else {
+                        saveEntity(repos, cat, target);
+                    }
                     uiSession.getRouter().goTo(backTarget);
                 } catch (Exception ex) {
+                    if (cat == EntityCategory.MAP && !isNew) mapSaveFailed[0] = true;
                     errorLabel.setText("Save failed: " + ex.getMessage());
                 }
             });
@@ -170,6 +193,19 @@ public class EntityDetailScene extends BaseScene {
         if (saveBtn != null) {
             // Kept outside the scroll pane so Save stays at the bottom of the window on long forms.
             HBox saveBar = new HBox(16, saveBtn, errorLabel);
+            if (cat == EntityCategory.MAP && !isNew && entity instanceof com.dnd.model.world.map.GameMap gm) {
+                saveBar.getChildren().add(btn("Save Copy...", () -> {
+                    try {
+                        form[0].writeTo(gm);
+                        setImagePath(gm, newImagePath[0]);
+                        gm.ensureGridSize();
+                        saveMapCopy(repos.maps(), gm);
+                    } catch (Exception ex) {
+                        mapSaveFailed[0] = true;
+                        errorLabel.setText("Save copy failed: " + ex.getMessage());
+                    }
+                }));
+            }
             if (cat == EntityCategory.PLAYER && !isNew && entity != null) {
                 Button deleteBtn = btn("Delete Character", () -> {
                     String name = invokeString(entity, "getName");
@@ -248,7 +284,7 @@ public class EntityDetailScene extends BaseScene {
             case ITEM               -> repos.items().save((com.dnd.model.item.Item) entity);
             case SPELL              -> repos.spells().save((com.dnd.model.magic.Spell) entity);
             case PLACE              -> repos.places().save((com.dnd.model.world.Place) entity);
-            case MAP                -> repos.maps().save((com.dnd.model.world.map.GameMap) entity);
+            case MAP                -> repos.maps().add((com.dnd.model.world.map.GameMap) entity);
             case CLASS              -> repos.classes().save((CharacterClass) entity);
             case RACE               -> repos.races().save((CharacterRace) entity);
             case DAMAGE_TYPE        -> repos.damageTypes().save((com.dnd.model.combat.DamageType) entity);

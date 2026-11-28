@@ -2,6 +2,7 @@ package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
 import com.dnd.data.LiveMapDrafts;
+import com.dnd.data.CampaignFileLimit;
 import com.dnd.model.world.map.*;
 import com.dnd.ui.*;
 import javafx.collections.ListChangeListener;
@@ -22,6 +23,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.*;
 
 public class MapEditorScene extends BaseScene {
@@ -31,7 +33,22 @@ public class MapEditorScene extends BaseScene {
     private static final double HANDLE = 8.0;
 
     /** Active canvas interaction mode, selected via the "Draw Tools" toggle buttons. */
-    private enum Tool { SELECT, PEN, LINE, RECT, OVAL, ERASER, PASSABLE, TERRAIN }
+    private enum Tool { SELECT, PEN, LINE, RECT, OVAL, ERASER, PASSABLE, TERRAIN, SIGHT, CHARACTER_SIGHT }
+
+    private enum SightBrush {
+        UNCLASSIFIED("Unclassified", null), TRANSPARENT("Transparent", false), OPAQUE("Opaque", true);
+        final String label;
+        final Boolean blocking;
+        SightBrush(String label, Boolean blocking) { this.label = label; this.blocking = blocking; }
+        @Override public String toString() { return label; }
+    }
+
+    private enum OverrideBrush {
+        HIDE("Hide"), REVEAL("Reveal"), AUTOMATIC("Automatic");
+        final String label;
+        OverrideBrush(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
 
     /** Lightweight display node for the "Map Objects" tree; key is a type-prefixed reference
      *  ("layer:<id>", "drawing:<id>", "group:<id>") resolved against the GameMap's lists. */
@@ -78,6 +95,19 @@ public class MapEditorScene extends BaseScene {
     private Tool currentTool = Tool.SELECT;
     /** Terrain painted by the TERRAIN tool; NORMAL erases back to ordinary ground. */
     private TerrainType brushTerrain = TerrainType.DIFFICULT;
+    private SightBrush sightBrush = SightBrush.UNCLASSIFIED;
+    private boolean sightStrokeActive;
+    private double sightLastX, sightLastY;
+    private OverrideBrush overrideBrush = OverrideBrush.HIDE;
+    private Label characterSightLabel;
+    private CheckBox characterSightEnabled;
+    private Spinner<Integer> characterSightRadius;
+    private ChoiceBox<OverrideBrush> overrideBox;
+    private Button clearOverrides;
+    private Button previewSight;
+    private Label previewSightStatus;
+    private ToggleButton characterSightTool;
+    private boolean updatingSightControls;
     private Color drawColor = Color.web("#c9a84c");
     private boolean drawFilled = false;
     private double drawLineWidth = 2.0;
@@ -117,7 +147,8 @@ public class MapEditorScene extends BaseScene {
 
         VBox root = new VBox(0);
         root.getStyleClass().add("root");
-        root.getChildren().add(backBar(map != null && map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.ENTITY_LIST));
+        SceneType backTarget = map != null && map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.ENTITY_LIST;
+        root.getChildren().add(backBar(backTarget));
 
         if (map == null) {
             root.getChildren().add(body("Map not found."));
@@ -137,6 +168,8 @@ public class MapEditorScene extends BaseScene {
             heading,
             btn("Rename Map...", () -> renameMap(heading)),
             btn("Save Map", this::saveMap),
+            recoveryButton(),
+            exportButton(),
             btn("View Map", () -> uiSession.getRouter().goTo(map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.MAP_VIEW)),
             zoomButton("−", "map-zoom-out", () -> setZoom(zoomTransform.getX() / 1.25)),
             zoomLabel,
@@ -176,29 +209,30 @@ public class MapEditorScene extends BaseScene {
         root.getChildren().add(split);
         Scene scene = wrapInScene(root);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.DragEvent.DRAG_DROPPED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         draft.listen(this, () -> {
             receivingSharedChange = true;
             try {
+                if (selectedToken != null && !containsToken(selectedToken)) selectedToken = null;
                 if (draggingToken != null && (!containsToken(draggingToken)
                         || draggingToken.getPosition().getX() != tokenDragStartX
                         || draggingToken.getPosition().getY() != tokenDragStartY)) {
@@ -633,6 +667,11 @@ public class MapEditorScene extends BaseScene {
         ToggleButton eraserBtn = toolToggle("Eraser", toolGroup);
         ToggleButton passableBtn = toolToggle("Passable Toggle", toolGroup);
         ToggleButton terrainBtn = toolToggle("Terrain", toolGroup);
+        ToggleButton sightBtn = toolToggle("Sight Classification", toolGroup);
+        sightBtn.setId("sight-classification-tool");
+        ToggleButton characterSightBtn = toolToggle("Character Sight Overrides", toolGroup);
+        characterSightBtn.setId("character-sight-tool");
+        characterSightTool = characterSightBtn;
         selectBtn.setSelected(true);
 
         toolGroup.selectedToggleProperty().addListener((obs, old, sel) -> {
@@ -645,8 +684,11 @@ public class MapEditorScene extends BaseScene {
             else if (sel == eraserBtn) currentTool = Tool.ERASER;
             else if (sel == passableBtn) currentTool = Tool.PASSABLE;
             else if (sel == terrainBtn) currentTool = Tool.TERRAIN;
+            else if (sel == sightBtn) currentTool = Tool.SIGHT;
+            else if (sel == characterSightBtn) currentTool = Tool.CHARACTER_SIGHT;
             penPoints.clear();
             shapeDrawing = false;
+            sightStrokeActive = false;
             renderCanvas();
         });
 
@@ -663,6 +705,76 @@ public class MapEditorScene extends BaseScene {
         });
         HBox terrainRow = new HBox(6, body("Terrain brush:"), terrainBox);
         terrainRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+
+        ChoiceBox<SightBrush> sightBox = new ChoiceBox<>();
+        sightBox.setId("sight-classification-brush");
+        sightBox.getItems().setAll(SightBrush.values());
+        sightBox.setValue(sightBrush);
+        sightBox.disableProperty().bind(sightBtn.selectedProperty().not());
+        sightBox.valueProperty().addListener((obs, old, val) -> {
+            if (val != null) sightBrush = val;
+        });
+        Label sightHint = hintLabel("Click or drag to classify. T = transparent, O = opaque, ? = unclassified. "
+            + "Unclassified blocks sight and stays hidden. Sight is independent of passability. "
+            + "This editor overlay does not hide the map from players. Save Map to keep changes.");
+        sightHint.visibleProperty().bind(sightBtn.selectedProperty());
+        sightHint.managedProperty().bind(sightHint.visibleProperty());
+
+        characterSightLabel = hintLabel("Select a placed player token with Select/Move.");
+        characterSightLabel.setId("character-sight-selected");
+        characterSightEnabled = checkBox("Enable sight for selected player");
+        characterSightEnabled.setId("character-sight-enabled");
+        characterSightEnabled.setOnAction(e -> {
+            if (updatingSightControls || !(selectedToken instanceof PlayerToken player)) return;
+            if (characterSightEnabled.isSelected()) {
+                player.setSightSettings(CharacterSightSettings.initial());
+            } else {
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Disable sight and remove this character's saved range and overrides?",
+                    ButtonType.OK, ButtonType.CANCEL);
+                styleDialog(confirm);
+                if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) player.setSightSettings(null);
+            }
+            renderCanvas();
+        });
+        characterSightRadius = new Spinner<>(0, CharacterVisibility.MAX_RADIUS, 0);
+        characterSightRadius.setId("character-sight-radius");
+        characterSightRadius.setEditable(false);
+        characterSightRadius.valueProperty().addListener((obs, old, val) -> {
+            if (!updatingSightControls && val != null && selectedToken instanceof PlayerToken player
+                    && player.getSightSettings() != null) {
+                var settings = player.getSightSettings();
+                player.setSightSettings(new CharacterSightSettings(val, settings.reveal(), settings.hide()));
+                renderCanvas();
+            }
+        });
+        overrideBox = new ChoiceBox<>();
+        overrideBox.setId("character-sight-brush");
+        overrideBox.getItems().setAll(OverrideBrush.values());
+        overrideBox.setValue(overrideBrush);
+        overrideBox.valueProperty().addListener((obs, old, val) -> {
+            if (val != null) overrideBrush = val;
+        });
+        clearOverrides = btn("Clear overrides", () -> {
+            if (!(selectedToken instanceof PlayerToken player) || player.getSightSettings() == null) return;
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                "Clear all reveal and hide overrides for this character?", ButtonType.OK, ButtonType.CANCEL);
+            styleDialog(confirm);
+            if (confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+                var settings = player.getSightSettings();
+                player.setSightSettings(new CharacterSightSettings(settings.radius(), Set.of(), Set.of()));
+                renderCanvas();
+            }
+        });
+        clearOverrides.setId("character-sight-clear");
+        previewSight = btn("Preview calculated sight", this::previewCharacterSight);
+        previewSight.setId("character-sight-preview");
+        previewSightStatus = hintLabel("GM-only preview; this is not a player view and does not share the map.");
+        previewSightStatus.setId("character-sight-preview-status");
+        Label overrideHint = hintLabel("Select a placed player, enable sight, and set a range (0–64 cells). "
+            + "Select Character Sight Overrides and paint Hide (H), Reveal (R), or Automatic to clear. "
+            + "Reveal can show unclassified cells; verify every override. Save Map persists these settings. "
+            + "They are not a player view or permission to publish.");
 
         ColorPicker colorPicker = new ColorPicker(drawColor);
         colorPicker.setMaxWidth(Double.MAX_VALUE);
@@ -704,8 +816,14 @@ public class MapEditorScene extends BaseScene {
             subLabel("Pointer"), selectRow,
             subLabel("Shapes"), shapeRow,
             subLabel("Ground"), groundRow, terrainRow,
+            subLabel("Sight (GM setup only)"), sightBtn, sightBox, sightHint,
             subLabel("Style (new shapes / selected object)"), colorPicker, filledCheck, widthRow, opacityRow,
             hint);
+        if (!map.isWorldMap()) {
+            box.getChildren().addAll(subLabel("Character sight (GM setup only)"), characterSightLabel,
+                characterSightEnabled, body("Sight range (cells):"), characterSightRadius,
+                characterSightBtn, overrideBox, clearOverrides, previewSight, previewSightStatus, overrideHint);
+        }
         return box;
     }
 
@@ -896,6 +1014,12 @@ public class MapEditorScene extends BaseScene {
             FileChooser fc = ImageFolders.imageChooser("Select Layer Image");
             File chosen = fc.showOpenDialog(dialogStage);
             if (chosen != null) {
+                try {
+                    CampaignFileLimit.check(chosen.toPath());
+                } catch (IOException e) {
+                    showError("Couldn't add the map image", e);
+                    return;
+                }
                 chosenFile[0] = chosen;
                 fileLabel.setText(chosen.getName());
                 if (labelField.getText() == null || labelField.getText().isBlank()) {
@@ -1036,6 +1160,7 @@ public class MapEditorScene extends BaseScene {
                 case ERASER -> eraseAt(mx, my);
                 case PASSABLE -> togglePassableAt(mx, my);
                 case TERRAIN -> paintTerrainAt(mx, my);
+                case SIGHT, CHARACTER_SIGHT -> { sightStrokeActive = false; paintSightAt(mx, my); }
                 case SELECT -> {
                     int tcx = (int) (mx / CELL_SIZE);
                     int tcy = (int) (my / CELL_SIZE);
@@ -1080,6 +1205,7 @@ public class MapEditorScene extends BaseScene {
             switch (currentTool) {
                 case PEN -> { penPoints.add(new double[]{e.getX(), e.getY()}); renderCanvas(); }
                 case TERRAIN -> paintTerrainAt(e.getX(), e.getY());
+                case SIGHT, CHARACTER_SIGHT -> paintSightAt(e.getX(), e.getY());
                 case LINE, RECT, OVAL -> { shapeCurX = e.getX(); shapeCurY = e.getY(); renderCanvas(); }
                 case SELECT -> {
                     if (draggingPin) break;
@@ -1104,6 +1230,7 @@ public class MapEditorScene extends BaseScene {
 
         canvas.setOnMouseReleased(e -> {
             if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            sightStrokeActive = false;
             switch (currentTool) {
                 case PEN -> {
                     if (penPoints.size() > 1) { commitDrawing(Drawing.Type.FREEHAND, new ArrayList<>(penPoints)); refreshObjectsTree(); }
@@ -1288,6 +1415,62 @@ public class MapEditorScene extends BaseScene {
         renderCanvas();
     }
 
+    private void paintSightAt(double px, double py) {
+        if (!(px >= 0 && py >= 0 && px < map.getWidth() * CELL_SIZE && py < map.getHeight() * CELL_SIZE)) {
+            sightStrokeActive = false;
+            return;
+        }
+        PlayerToken player = currentTool == Tool.CHARACTER_SIGHT && selectedToken instanceof PlayerToken p ? p : null;
+        if (currentTool == Tool.CHARACTER_SIGHT && (player == null || player.getSightSettings() == null)) return;
+        CharacterSightSettings settings = player == null ? null : player.getSightSettings();
+        Set<CharacterVisibility.Cell> reveal = settings == null ? null : new HashSet<>(settings.reveal());
+        Set<CharacterVisibility.Cell> hide = settings == null ? null : new HashSet<>(settings.hide());
+        double startX = sightStrokeActive ? sightLastX : px;
+        double startY = sightStrokeActive ? sightLastY : py;
+        sightStrokeActive = true;
+        sightLastX = px;
+        sightLastY = py;
+        int x = (int) (startX / CELL_SIZE), y = (int) (startY / CELL_SIZE);
+        int endX = (int) (px / CELL_SIZE), endY = (int) (py / CELL_SIZE);
+        double dx = px - startX, dy = py - startY;
+        int stepX = Double.compare(dx, 0), stepY = Double.compare(dy, 0);
+        double nextX = stepX == 0 ? Double.POSITIVE_INFINITY
+            : ((stepX > 0 ? (x + 1) * CELL_SIZE : x * CELL_SIZE) - startX) / dx;
+        double nextY = stepY == 0 ? Double.POSITIVE_INFINITY
+            : ((stepY > 0 ? (y + 1) * CELL_SIZE : y * CELL_SIZE) - startY) / dy;
+        double deltaX = stepX == 0 ? Double.POSITIVE_INFINITY : CELL_SIZE / Math.abs(dx);
+        double deltaY = stepY == 0 ? Double.POSITIVE_INFINITY : CELL_SIZE / Math.abs(dy);
+        boolean changed = false;
+        // Walk each cell crossed between mouse events; corner-only neighbors are not painted.
+        while (true) {
+            if (settings == null) {
+                GridCell cell = map.getCell(x, y);
+                if (!Objects.equals(cell.getSightBlocking(), sightBrush.blocking)) {
+                    cell.setSightBlocking(sightBrush.blocking);
+                    changed = true;
+                }
+            } else {
+                var cell = new CharacterVisibility.Cell(x, y);
+                boolean hadReveal = reveal.remove(cell), hadHide = hide.remove(cell);
+                if (overrideBrush == OverrideBrush.REVEAL) reveal.add(cell);
+                if (overrideBrush == OverrideBrush.HIDE) hide.add(cell);
+                changed |= hadReveal != reveal.contains(cell) || hadHide != hide.contains(cell);
+            }
+            if (x == endX && y == endY) break;
+            if (x == endX) nextX = Double.POSITIVE_INFINITY;
+            if (y == endY) nextY = Double.POSITIVE_INFINITY;
+            if (nextX == nextY) {
+                x += stepX; y += stepY;
+                nextX += deltaX; nextY += deltaY;
+            } else if (nextX < nextY) { x += stepX; nextX += deltaX; }
+            else { y += stepY; nextY += deltaY; }
+        }
+        if (changed) {
+            if (settings != null) player.setSightSettings(new CharacterSightSettings(settings.radius(), reveal, hide));
+            renderCanvas();
+        }
+    }
+
     private void setupCanvasDragAndDrop() {
         canvas.setOnDragOver(e -> {
             if (e.getGestureSource() != canvas && e.getDragboard().hasString()) {
@@ -1415,11 +1598,7 @@ public class MapEditorScene extends BaseScene {
         } catch (RuntimeException error) {
             if (!conflictReported) {
                 conflictReported = true;
-                try {
-                    showMapConflict(draft, error);
-                } finally {
-                    conflictReported = false;
-                }
+                showMapConflict(draft, error);
             }
             return false;
         }
@@ -1536,6 +1715,9 @@ public class MapEditorScene extends BaseScene {
     }
 
     private void renderCanvas() {
+        if (previewSightStatus != null) {
+            previewSightStatus.setText("GM-only preview; this is not a player view and does not share the map.");
+        }
         GraphicsContext gc = canvas.getGraphicsContext2D();
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
 
@@ -1665,7 +1847,96 @@ public class MapEditorScene extends BaseScene {
             };
             for (double[] c : corners) gc.fillRect(c[0] - hs / 2, c[1] - hs / 2, hs, hs);
         }
+        if (currentTool == Tool.SIGHT) renderSightOverlay(gc);
+        if (currentTool == Tool.CHARACTER_SIGHT) renderCharacterSightOverlay(gc);
+        syncCharacterSightControls();
         if (draft != null && !receivingSharedChange && draftCurrent()) draft.changed(this);
+    }
+
+    private void syncCharacterSightControls() {
+        PlayerToken player = selectedToken instanceof PlayerToken p ? p : null;
+        CharacterSightSettings settings = player == null ? null : player.getSightSettings();
+        updatingSightControls = true;
+        try {
+            characterSightLabel.setText(player == null ? "Select a placed player token with Select/Move."
+                : "Selected: " + TokenSupport.nameOf(player) + " (token " + player.getInstanceId() + ")");
+            characterSightEnabled.setDisable(player == null);
+            characterSightEnabled.setSelected(settings != null);
+            characterSightRadius.setDisable(settings == null);
+            characterSightRadius.getValueFactory().setValue(settings == null ? 0 : settings.radius());
+            characterSightTool.setDisable(settings == null);
+            overrideBox.setDisable(settings == null || currentTool != Tool.CHARACTER_SIGHT);
+            clearOverrides.setDisable(settings == null || (settings.reveal().isEmpty() && settings.hide().isEmpty()));
+            previewSight.setDisable(settings == null);
+        } finally {
+            updatingSightControls = false;
+        }
+    }
+
+    private void previewCharacterSight() {
+        renderCanvas();
+        if (!(selectedToken instanceof PlayerToken player) || player.getSightSettings() == null) return;
+        try {
+            var view = CharacterVisibility.calculateConfigured("editor-preview", map, player);
+            GraphicsContext gc = canvas.getGraphicsContext2D();
+            gc.save();
+            gc.setFill(Color.web("#000000bb"));
+            for (int y = 0; y < map.getHeight(); y++) {
+                for (int x = 0; x < map.getWidth(); x++) {
+                    if (!view.visible().contains(new CharacterVisibility.Cell(x, y))) {
+                        gc.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    }
+                }
+            }
+            gc.restore();
+            previewSightStatus.setText("Dark cells are outside calculated sight. GM-only preview; not a player view. "
+                + "The preview clears when the map is redrawn.");
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            previewSightStatus.setText("Cannot preview sight: " + error.getMessage());
+        }
+    }
+
+    private void renderCharacterSightOverlay(GraphicsContext gc) {
+        if (!(selectedToken instanceof PlayerToken player) || player.getSightSettings() == null) return;
+        var settings = player.getSightSettings();
+        gc.save();
+        gc.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+        gc.setFont(javafx.scene.text.Font.font(13));
+        for (var entry : List.of(Map.entry(settings.reveal(), "R"), Map.entry(settings.hide(), "H"))) {
+            for (var cell : entry.getKey()) {
+                if (cell.x() >= map.getWidth() || cell.y() >= map.getHeight()) continue;
+                double left = cell.x() * CELL_SIZE, top = cell.y() * CELL_SIZE;
+                gc.setFill(entry.getValue().equals("R") ? Color.web("#1682b880") : Color.web("#d43a3a80"));
+                gc.fillRect(left, top, CELL_SIZE, CELL_SIZE);
+                gc.setFill(Color.web("#101010"));
+                gc.fillRect(left + 2, top + 2, 17, 17);
+                gc.setFill(Color.WHITE);
+                gc.fillText(entry.getValue(), left + 10.5, top + 10.5);
+            }
+        }
+        gc.restore();
+    }
+
+    private void renderSightOverlay(GraphicsContext gc) {
+        gc.save();
+        gc.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+        gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+        gc.setFont(javafx.scene.text.Font.font(13));
+        for (int y = 0; y < map.getHeight(); y++) {
+            for (int x = 0; x < map.getWidth(); x++) {
+                Boolean blocking = map.getCell(x, y).getSightBlocking();
+                gc.setFill(blocking == null ? Color.web("#c58c0080")
+                    : blocking ? Color.web("#d43a3a80") : Color.web("#1682b880"));
+                double left = x * CELL_SIZE, top = y * CELL_SIZE;
+                gc.fillRect(left, top, CELL_SIZE, CELL_SIZE);
+                gc.setFill(Color.web("#101010"));
+                gc.fillRect(left + 2, top + 2, 17, 17);
+                gc.setFill(Color.WHITE);
+                gc.fillText(blocking == null ? "?" : blocking ? "O" : "T", left + 10.5, top + 10.5);
+            }
+        }
+        gc.restore();
     }
 
     private void renderDrawing(GraphicsContext gc, Drawing d) {
@@ -1786,6 +2057,18 @@ public class MapEditorScene extends BaseScene {
         return false;
     }
 
+    private Button recoveryButton() {
+        Button button = btn("Save Copy...", () -> saveMapCopy(draft));
+        button.setId("shared-map-recovery");
+        return button;
+    }
+
+    private Button exportButton() {
+        Button button = btn("Export Draft...", () -> exportMapDraft(draft));
+        button.setId("shared-map-export");
+        return button;
+    }
+
     private void saveMap() {
         try {
             draft.save();
@@ -1793,11 +2076,8 @@ public class MapEditorScene extends BaseScene {
             styleDialog(alert);
             alert.showAndWait();
         } catch (Exception ex) {
-            Alert alert = new Alert(Alert.AlertType.ERROR, "Save failed: " + ex.getMessage());
-            styleDialog(alert);
-            alert.showAndWait();
+            showMapConflict(draft, ex);
         }
-
     }
 
     private void renameMap(Label heading) {

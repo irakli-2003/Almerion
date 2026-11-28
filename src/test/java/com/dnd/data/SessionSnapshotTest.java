@@ -124,7 +124,9 @@ public class SessionSnapshotTest {
         write(paths.spellsFile(), "{\"spells\":[{\"id\":\"bolt\",\"effectIds\":[\"shock\"]},{\"id\":\"villain-curse\"}]}");
         write(paths.effectsFile(), "{\"effects\":[{\"id\":\"shock\"},{\"id\":\"doom\"}]}");
         write(paths.npcsFile(), "{\"npcs\":[{\"id\":\"traitor\"}]}");
-        write(paths.mapsFile(), "{\"maps\":[{\"id\":\"lair\"}]}");
+        write(paths.mapsFile(), "{\"maps\":[{\"id\":\"lair\",\"grid\":[[{\"sightBlocking\":true,"
+            + "\"occupants\":[{\"kind\":\"player\",\"sightSettings\":{\"radius\":3,"
+            + "\"reveal\":[{\"x\":4,\"y\":7}],\"hide\":[]}}]}]]}]}");
         write(paths.monstersFile(), "{\"monsters\":[{\"id\":\"boss\"}]}");
 
         JsonNode snap = JsonMappers.create().readTree(SessionSnapshot.capture(root, "Camp"));
@@ -135,6 +137,8 @@ public class SessionSnapshotTest {
         assertFalse(hero.has("passwordSalt"));
         assertNull(snap.get("npcs"));
         assertNull(snap.get("maps"));
+        assertFalse(snap.toString().contains("sightSettings"));
+        assertFalse(snap.toString().contains("sightBlocking"));
         assertNull(snap.get("monsters"));
         assertEquals(1, snap.get("items").size());
         assertEquals("sword", snap.get("items").get(0).get("id").asText());

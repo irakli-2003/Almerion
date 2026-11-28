@@ -317,22 +317,22 @@ public class BattleMapWindow {
 
         Scene scene = owner.themedScene(root, 1200, 800);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
-            if (!draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
         });
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
@@ -472,8 +472,8 @@ public class BattleMapWindow {
             }),
             tool("Zoom -", "Shrink the grid", () -> zoom(-8)),
             tool("Zoom +", "Enlarge the grid", () -> zoom(8)),
-            tool("📽 Projector", "Show only the map (no GM panels or health bars) on the second screen,"
-                + " for a projector. Set Windows to Extend with Win+P first.", this::toggleProjector)),
+            tool("📽 Projector", "Show the entire map without fog of war on a local second screen."
+                + " Set Windows to Extend with Win+P first.", this::toggleProjector)),
             toolGroup("🛏 PARTY",
             tool("Chat", "Open session chat", () -> SessionChatUi.show(owner)),
             tool("Rest...", "Give every player on the map a short or long rest", this::openPartyRestDialog)),
@@ -483,6 +483,8 @@ public class BattleMapWindow {
             tool("Save", "Write the battle state back to the campaign", () -> {
                 if (trySaveMap()) status("Battle state saved.");
             }),
+            recoveryButton(),
+            exportButton(),
             tool("Close", "Close the battle map", () -> {
                 var request = new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST);
                 javafx.event.Event.fireEvent(stage, request);
@@ -588,6 +590,20 @@ public class BattleMapWindow {
             status("⚔ Combat music!");
         }
         return started;
+    }
+
+    private Button recoveryButton() {
+        Button button = tool("Save Copy...", "Save the current battle as a separate GM map",
+            () -> owner.saveMapCopy(draft));
+        button.setId("shared-map-recovery");
+        return button;
+    }
+
+    private Button exportButton() {
+        Button button = tool("Export Draft...", "Export the shared draft as a separate JSON file",
+            () -> owner.exportMapDraft(draft));
+        button.setId("shared-map-export");
+        return button;
     }
 
     private Button tool(String text, String tooltip, Runnable action) {
@@ -1058,11 +1074,7 @@ public class BattleMapWindow {
         } catch (RuntimeException error) {
             if (!conflictReported) {
                 conflictReported = true;
-                try {
-                    owner.showMapConflict(draft, error);
-                } finally {
-                    conflictReported = false;
-                }
+                owner.showMapConflict(draft, error);
             }
             return false;
         }
@@ -1142,17 +1154,24 @@ public class BattleMapWindow {
 
     private void toggleProjector() {
         if (projector == null) projector = new ProjectorWindow(uiSession.campaignRoot(),
-            () -> uiSession.getSession() == null ? null : uiSession.getSession().getFirebaseSync(), this::status);
+            () -> uiSession.getSession() == null ? null : uiSession.getSession().getFirebaseSync(),
+            message -> owner.showError("Could not remove an old shared map. Older clients may still see it.",
+                new IllegalStateException(message)));
         if (projector.isShowing()) {
             projector.close();
             status("Projector view closed.");
             return;
         }
+        Alert warning = new Alert(Alert.AlertType.CONFIRMATION,
+            "The local projector shows the entire map, including hidden areas and tokens. It has no fog of war. "
+                + "Online map sharing is disabled until individual fog of war is ready. Open the full map locally?");
+        warning.setTitle("Full map visibility");
+        warning.setHeaderText("Players can see the entire map");
+        owner.styleDialog(warning);
+        if (warning.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
         projector.update(map, decorations);
         projector.show(canvas.getScene().getWindow());
-        status(javafx.stage.Screen.getScreens().size() > 1
-            ? "Projector view is on the second screen. Players see only the map; press Esc there or this button again to close."
-            : "Only one screen found - the projector view opened as a window. Set Windows to Extend (Win+P) and reopen it.");
+        status("Local projector shows the entire map without fog of war. Online map sharing is disabled.");
     }
 
     private void showRoster() {

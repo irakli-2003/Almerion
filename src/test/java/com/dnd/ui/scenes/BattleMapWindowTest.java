@@ -34,6 +34,133 @@ import static org.junit.Assert.*;
 public class BattleMapWindowTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void editorAddedPlayerUsesLatestSheetBeforeBattleSave() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            var repos = new CampaignRepositories(session.campaignRoot());
+            PlayerCharacter sheet = new PlayerCharacter();
+            sheet.setId("new-player");
+            sheet.setName("New player");
+            sheet.setMaxHitPoints(20);
+            sheet.setCurrentHitPoints(12);
+            repos.players().add(sheet);
+            PlayerCharacter stale = new PlayerCharacter();
+            stale.setId("new-player");
+            stale.setName("New player");
+            stale.setMaxHitPoints(20);
+            stale.setCurrentHitPoints(20);
+            PlayerToken token = new PlayerToken(stale);
+            map.placeObject(token, 5, 0);
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            draft.changed(this);
+            assertEquals(12, TokenSupport.combatOf(token).getCurrentHitPoints());
+            battleStage.close();
+            assertEquals(12, repos.players().getById("new-player").getCurrentHitPoints());
+        });
+    }
+
+    @Test public void editorMoveDuringBattleDragCommitsOnlyTheBattleMovementCost() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            primary.setScene(scene);
+            primary.show();
+            var token = map.getCell(2, 2).getOccupants().getFirst();
+            Canvas battleCanvas = (Canvas) field(battle, "canvas");
+            battleCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 108, 108));
+            battleCanvas.getOnMouseDragged().handle(mouse(MouseButton.PRIMARY, 168, 120));
+            assertEquals(3, token.getPosition().getX());
+            Canvas editorCanvas = (Canvas) scene.lookup("#map-editor-canvas");
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 168, 120));
+            editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 216, 120));
+            assertEquals(4, token.getPosition().getX());
+            assertEquals(1, TokenSupport.combatOf(token).getMovementUsed());
+            assertNull(field(battle, "dragging"));
+            primary.setScene(new Scene(new VBox()));
+        });
+    }
+
+    @Test public void conflictPreventsBattleCloseAndKeepsTheDraft() throws Exception {
+        runBattle((battle, map, stage) -> {
+            var file = new com.dnd.data.CampaignPaths(temp.getRoot().toPath()).mapsFile();
+            byte[] original = java.nio.file.Files.readAllBytes(file);
+            var mapper = com.dnd.data.JsonMappers.create();
+            var external = mapper.readTree(original);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)).put("name", "External");
+            map.getCell(1, 0).setPassable(false);
+            java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
+            var request = new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST);
+            javafx.event.Event.fireEvent(stage, request);
+            assertTrue(request.isConsumed());
+            assertTrue(stage.isShowing());
+            assertFalse(map.getCell(1, 0).isPassable());
+            assertEquals("External", mapper.readTree(file.toFile()).path("maps").get(0).path("name").asText());
+            java.nio.file.Files.write(file, original);
+        });
+    }
+
+    @Test public void editorAndBattleShareEditsAndReconcileRemovedSelection() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            session.setActiveMapId(map.getId());
+            MapEditorScene editor = new MapEditorScene(session);
+            Scene scene = editor.build();
+            primary.setScene(scene);
+            primary.show();
+            scene.getRoot().applyCss();
+            scene.getRoot().layout();
+            assertSame(map, field(editor, "map"));
+
+            Canvas battleCanvas = (Canvas) field(battle, "canvas");
+            battleCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            battleCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            assertNotNull(((com.dnd.ui.MapRenderer.Decorations) field(battle, "decorations")).selected);
+
+            Canvas editorCanvas = (Canvas) scene.lookup("#map-editor-canvas");
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            Platform.runLater(() -> ((Button) dialogPane(battleStage).lookupButton(ButtonType.OK)).fire());
+            button(primary, "Remove Selected Token").fire();
+            assertNull(((com.dnd.ui.MapRenderer.Decorations) field(battle, "decorations")).selected);
+            var tracker = (com.dnd.model.combat.InitiativeTracker) field(battle, "initiative");
+            assertTrue(tracker.order().stream().noneMatch(token -> TokenSupport.nameOf(token).equals("Rabbit")));
+
+            ((ToggleButton) scene.getRoot().lookupAll(".toggle-button").stream()
+                .filter(node -> node instanceof ToggleButton b && b.getText().equals("Rect"))
+                .findFirst().orElseThrow()).fire();
+            ((CheckBox) scene.getRoot().lookupAll(".check-box").stream()
+                .filter(node -> node instanceof CheckBox c && c.getText().equals("Filled shape (Rect/Oval)"))
+                .findFirst().orElseThrow()).setSelected(true);
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 192, 0));
+            editorCanvas.getOnMouseDragged().handle(new MouseEvent(MouseEvent.MOUSE_DRAGGED,
+                240, 48, 240, 48, MouseButton.PRIMARY, 1, false, false, false, false,
+                true, false, false, false, false, true, null));
+            editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 240, 48));
+            var render = BattleMapWindow.class.getDeclaredMethod("renderNow");
+            render.setAccessible(true);
+            render.invoke(battle);
+            var color = battleCanvas.snapshot(null, null).getPixelReader().getColor(216, 24);
+            assertTrue("The editor's opaque drawing must be visible in the open battle", color.getRed() > .65);
+
+            ((ToggleButton) scene.getRoot().lookupAll(".toggle-button").stream()
+                .filter(node -> node instanceof ToggleButton b && b.getText().equals("Passable Toggle"))
+                .findFirst().orElseThrow()).fire();
+            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 72, 24));
+            assertFalse(map.getCell(1, 0).isPassable());
+            Platform.runLater(() -> ((Button) dialogPane(battleStage).lookupButton(ButtonType.OK)).fire());
+            button(primary, "Save Map").fire();
+            GameMap saved = new CampaignRepositories(session.campaignRoot()).maps().getById(map.getId());
+            assertEquals(1, saved.getDrawings().size());
+            assertFalse(saved.getCell(1, 0).isPassable());
+            assertTrue(saved.getCell(0, 0).getOccupants().isEmpty());
+            primary.setScene(new Scene(new VBox()));
+        });
+    }
+
     @Test public void defeatXpPaysOnlyAtDeathAndDoesNotRepeatAfterRevival() throws Exception {
         runBattle((battle, map, stage) -> {
             var repos = new CampaignRepositories(temp.getRoot().toPath());

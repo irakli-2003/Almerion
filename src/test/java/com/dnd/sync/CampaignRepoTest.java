@@ -73,6 +73,31 @@ public class CampaignRepoTest {
         return target;
     }
 
+    @Test public void liveMapExcludesDirectAndQueuedCampaignSync() throws Exception {
+        Path root = campaign("live-map");
+        var repos = new com.dnd.data.CampaignRepositories(root);
+        repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).connect(remote).outcome());
+        var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
+        draft.map().getCell(0, 0).setPassable(false);
+        try {
+            var direct = repo(root).sync();
+            assertEquals(CampaignRepo.Outcome.FAILED, direct.outcome());
+            assertTrue(direct.message().contains("live map"));
+            var ran = new java.util.concurrent.atomic.AtomicBoolean();
+            var queued = CampaignSyncService.withCampaignLock(root, () -> {
+                ran.set(true);
+                return CampaignRepo.Result.of(CampaignRepo.Outcome.SYNCED, "unexpected");
+            });
+            assertEquals(CampaignRepo.Outcome.FAILED, queued.outcome());
+            assertFalse(ran.get());
+        } finally {
+            draft.save();
+            draft.release();
+        }
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).sync().outcome());
+    }
+
     @Test public void rejectedUploadIncludesServerExplanationAndLocalSafetyNotice() {
         String explanation = "remote: error: File music/theme.wav is 150 MB; exceeds the file size limit.";
         var result = CampaignRepo.pushFailure(

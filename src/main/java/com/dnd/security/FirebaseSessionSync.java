@@ -307,14 +307,9 @@ public final class FirebaseSessionSync {
         if (!isHost()) throw new SyncException("Player tokens cannot write or delete hosted sessions.");
     }
 
-    /** Publishes only a rendered, player-facing PNG, never map or token data. */
+    /** Map-image publication is disabled until cross-process write exclusivity is available. */
     public synchronized void publishProjector(byte[] png) {
-        requireHost();
-        if (ended) throw new SyncException("The session has ended.");
-        if (png == null || png.length == 0 || png.length > MAX_PROJECTOR_BYTES)
-            throw new SyncException("The projector image is too large to share.");
-        String payload = System.currentTimeMillis() + ":" + Base64.getEncoder().encodeToString(png);
-        writer.put(sessionId + "/projector", SessionCipher.encrypt(payload, passphrase));
+        throw new SyncException("Online map publication is disabled.");
     }
 
     public synchronized void clearProjector() {

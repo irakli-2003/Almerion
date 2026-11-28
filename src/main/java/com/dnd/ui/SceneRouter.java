@@ -99,7 +99,7 @@ public class SceneRouter {
     public void leaveCampaign(Runnable leave) {
         if (leaving) return;
         Path campaign = uiSession.campaignRoot();
-        if (!uiSession.isDm() || !isCampaignOpen() || campaign == null || !syncEnabled.test(campaign)) {
+        if (!uiSession.isDm() || !isCampaignOpen() || campaign == null) {
             leave.run();
             return;
         }
@@ -107,6 +107,7 @@ public class SceneRouter {
             notice("The previous sync is still running. Wait for it to finish before trying to close again.");
             return;
         }
+        boolean needsSync = syncEnabled.test(campaign);
         leaving = true;
         boolean ready = false;
         try {
@@ -114,7 +115,17 @@ public class SceneRouter {
                 notice("Wait for pending campaign actions before closing. Then try again.");
                 return;
             }
-            if (!ReportUi.prepareCampaignClose(stage.getScene()) || !PlayerModeUi.closeSecondaryWindows(stage)) return;
+            if ((needsSync || currentType == SceneType.MAP_EDITOR)
+                    && !ReportUi.prepareCampaignClose(stage.getScene())) return;
+            if (!(needsSync ? PlayerModeUi.closeSecondaryWindows(stage) : PlayerModeUi.closeBattleWindows())) return;
+            if (com.dnd.data.LiveMapDrafts.hasDirty(campaign)) {
+                notice("An unsaved map draft is retained. Reopen the map and save it before closing the campaign.");
+                return;
+            }
+            if (needsSync && com.dnd.data.LiveMapDrafts.hasOpen(campaign)) {
+                notice("Leave the map editor before closing this synced campaign.");
+                return;
+            }
             if (uiSession.hasBackgroundActions()) {
                 notice("Wait for pending campaign actions before closing. Then try again.");
                 return;
@@ -122,6 +133,11 @@ public class SceneRouter {
             ready = true;
         } finally {
             if (!ready) leaving = false;
+        }
+        if (!needsSync) {
+            leaving = false;
+            leave.run();
+            return;
         }
         Alert progress = syncAlert(Alert.AlertType.INFORMATION, "Syncing saved campaign changes before closing...");
         var pane = progress.getDialogPane();

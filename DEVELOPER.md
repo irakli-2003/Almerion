@@ -292,10 +292,10 @@ host-only metadata and directory records are not publicly readable. Legacy token
 Host demotion or campaign deletion also stops further snapshot reads immediately; previously
 downloaded plaintext cannot be revoked.
 
-The internet projector publishes an encrypted, size-limited rendered player view under
-`almerion-live/<sessionId>/projector`, not map or GM data. Frames expire locally after 15 seconds
-without a host refresh. Deploy the updated combined Firebase rules before enabling this in a
-release; old rules deny the new child. Keep the existing private rules in the combined ruleset.
+Online projector publication is disabled. The local projector still attempts to clear any
+previously published frame on open and close; previously published frames expire after 15 seconds.
+The Firebase projector publication API also rejects writes; do not re-enable it until
+cross-process map-write exclusivity and player visibility are addressed.
 
 `node src\test\firebase\cloud-rules.mjs` exercises the combined deployed rules against the
 loopback emulator (same setup as below), including role spoofing, unsafe index writes,
@@ -468,6 +468,15 @@ credentials or custom provider addresses. To configure SMTP:
   `MapRepository.saveWorldState`; ordinary `save`/`update` keep the stored world fields so
   battle and terrain editors can't overwrite them. `MapRepository.delete` refuses the last
   world map and removes pins pointing at a deleted map.
+- `LiveMapDrafts` holds one JavaFX-thread-owned mutable map per campaign/map ID, retains dirty
+  drafts after navigation, shares a checked save baseline, and blocks supported in-process map
+  writes, joined-session hydration, sync, import, restore and action undo until drafts close. Battle registers a save hook
+  for initiative and sheet sync. Either window saves the complete draft. Rewind keeps its normal
+  creature snapshot semantics and explicitly warns about editor token changes.
+  Drafts are memory-only. External processes and older app instances do not participate in the
+  guard; revision checks reject observed changes, but cannot atomically exclude an uncooperative
+  writer between the final check and replacement. Do not enable online map publication on the
+  strength of this in-process guard.
 - Every location map belongs to a world map: `MapCreationDialog` requires a world map and a
   free square and calls `WorldMaps.createLocation` (nothing is saved if pinning fails). When
   `ensure()` creates or promotes the first world map (the upgrade), it `autoPlace`s every

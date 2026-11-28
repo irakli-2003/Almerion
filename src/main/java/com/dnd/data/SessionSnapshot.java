@@ -168,7 +168,7 @@ public final class SessionSnapshot {
             throw new DataAccessException("The session data from the GM could not be read", e);
         }
 
-        try {
+        try (var writer = LiveMapDrafts.beginWrite(root)) {
             if (previous == null) deleteRecursively(root);
             Files.createDirectories(paths.worldDir());
             Files.createDirectories(paths.playersDir());

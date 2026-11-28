@@ -41,6 +41,21 @@ public final class WorldMaps {
      * Also keeps the party on a single map.
      */
     public List<GameMap> ensure() {
+        if (LiveMapDrafts.hasOpen(repos.campaignRoot())) {
+            List<GameMap> worlds = list();
+            GameMap party = worlds.stream().filter(map -> map.getPartyPosition() != null).findFirst().orElse(null);
+            boolean stray = repos.maps().list().stream().anyMatch(map -> map.getPartyPosition() != null
+                && (party == null || !Objects.equals(map.getId(), party.getId())));
+            if (worlds.isEmpty() || stray)
+                throw new IllegalStateException("Save and close live map drafts before repairing world maps.");
+            return worlds;
+        }
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return ensureGuarded();
+        }
+    }
+
+    private List<GameMap> ensureGuarded() {
         MapRepository maps = repos.maps();
         boolean upgrading = list().isEmpty();
         if (upgrading) {
@@ -69,6 +84,12 @@ public final class WorldMaps {
 
     /** Creates a new world map from a template (null = blank) with a unique name. */
     public GameMap create(String name, MapTemplates.Template template, int width, int height) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return createGuarded(name, template, width, height);
+        }
+    }
+
+    private GameMap createGuarded(String name, MapTemplates.Template template, int width, int height) {
         repos.maps().validateName(name, null);
         String clean = name.strip();
         var ids = new IdHandler(new CampaignPaths(repos.campaignRoot()).idRegistryFile());
@@ -86,6 +107,13 @@ public final class WorldMaps {
      */
     public GameMap createLocation(String name, MapTemplates.Template template, int width, int height,
                                   String worldId, int x, int y) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return createLocationGuarded(name, template, width, height, worldId, x, y);
+        }
+    }
+
+    private GameMap createLocationGuarded(String name, MapTemplates.Template template, int width, int height,
+                                           String worldId, int x, int y) {
         GameMap world = requireWorld(worldId);
         if (x < 0 || y < 0 || x >= world.getWidth() || y >= world.getHeight()) {
             throw new IllegalArgumentException("Click the square on the world map where this location is.");
@@ -122,6 +150,12 @@ public final class WorldMaps {
 
     /** Like {@link #autoPlace(List)} but starts on world map {@code firstWorldId}. */
     public int autoPlace(List<GameMap> maps, String firstWorldId) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return autoPlaceGuarded(maps, firstWorldId);
+        }
+    }
+
+    private int autoPlaceGuarded(List<GameMap> maps, String firstWorldId) {
         List<GameMap> locations = maps.stream().filter(m -> !m.isWorldMap()).toList();
         List<GameMap> targets = new ArrayList<>(list());
         GameMap first = targets.stream().filter(m -> Objects.equals(m.getId(), firstWorldId)).findFirst().orElse(null);
@@ -153,6 +187,12 @@ public final class WorldMaps {
 
     /** Moves the pin on {@code (fromX, fromY)} of a world map to the free square {@code (toX, toY)}. */
     public MapPin movePin(String worldMapId, int fromX, int fromY, int toX, int toY) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return movePinGuarded(worldMapId, fromX, fromY, toX, toY);
+        }
+    }
+
+    private MapPin movePinGuarded(String worldMapId, int fromX, int fromY, int toX, int toY) {
         GameMap world = requireWorld(worldMapId);
         MapPin pin = world.linkAt(fromX, fromY);
         if (pin == null) throw new IllegalArgumentException("There is no pin on that square.");
@@ -203,6 +243,12 @@ public final class WorldMaps {
 
     /** Moves the party to {@code (x, y)} of world map {@code mapId}, removing it from every other map. */
     public void moveParty(String mapId, int x, int y) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            movePartyGuarded(mapId, x, y);
+        }
+    }
+
+    private void movePartyGuarded(String mapId, int x, int y) {
         GameMap target = requireWorld(mapId);
         target.moveParty(x, y);
         for (GameMap map : repos.maps().list()) {
@@ -215,6 +261,12 @@ public final class WorldMaps {
     }
 
     public void hideParty() {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            hidePartyGuarded();
+        }
+    }
+
+    private void hidePartyGuarded() {
         for (GameMap map : repos.maps().list()) {
             if (map.getPartyPosition() != null) {
                 map.setPartyPosition(null);
@@ -224,6 +276,12 @@ public final class WorldMaps {
     }
 
     public MapPin link(String worldMapId, String targetMapId, int x, int y) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return linkGuarded(worldMapId, targetMapId, x, y);
+        }
+    }
+
+    private MapPin linkGuarded(String worldMapId, String targetMapId, int x, int y) {
         GameMap world = requireWorld(worldMapId);
         GameMap target = repos.maps().getById(targetMapId);
         if (target == null) throw new IllegalArgumentException("Choose a map to link to.");
@@ -235,6 +293,12 @@ public final class WorldMaps {
 
     /** Saves editor terrain, artwork and location pins without changing the party's live position. */
     public void saveLayout(GameMap edited) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            saveLayoutGuarded(edited);
+        }
+    }
+
+    private void saveLayoutGuarded(GameMap edited) {
         GameMap stored = requireWorld(edited.getId());
         for (MapPin pin : edited.getMapLinks()) {
             GameMap target = repos.maps().getById(pin.getMapId());
@@ -249,6 +313,12 @@ public final class WorldMaps {
     }
 
     public boolean unlink(String worldMapId, int x, int y) {
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            return unlinkGuarded(worldMapId, x, y);
+        }
+    }
+
+    private boolean unlinkGuarded(String worldMapId, int x, int y) {
         GameMap world = requireWorld(worldMapId);
         boolean removed = world.unlinkAt(x, y);
         if (removed) repos.maps().saveWorldState(world);

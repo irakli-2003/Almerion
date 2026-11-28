@@ -276,8 +276,9 @@ minutes the dialog stops waiting and keeps the campaign open; sync may still be 
 If GitHub is offline or reports a conflict, use **GitHub Sync** to resolve it, then try closing again. Forced termination or
 power loss cannot wait for a sync. The badge in the GM screen shows **Synced**, **Syncing…**, **Offline – will retry**
 (nothing is lost; it uploads when you are back online) or **Conflict**.
-While a battle map is open, changes are uploaded every 10 minutes instead of every 90 seconds,
-so the fight stays smooth. The normal pace resumes when the battle closes.
+GitHub sync is paused while a map editor or battle window is open, or an unsaved map draft is
+retained. Save the map and leave the editor or close the battle before syncing. For a synced
+campaign, leave the map editor before closing the campaign.
 
 Campaign opening still fetches current GitHub revisions before loading files. An
 unchanged repository or a clean fast-forward avoids unnecessary catalogue merges
@@ -857,6 +858,24 @@ in the text file. World-map pins and map pickers also use the location name.
 
 Open **Maps** in Worldbuilding and click **View / Edit**.
 
+The editor and an open battle for the same map share one live draft. Saving in either window,
+including the battle's automatic save on close or before opening a linked map, saves the entire
+draft, including unsaved editor changes. Leaving the editor retains its unsaved draft in memory
+for reopening; save it before closing the campaign or using action history. Drafts are not
+recovery files and do not survive a crash or forced exit.
+
+Other in-app map writes, campaign imports, restores and GitHub sync are blocked while a live
+map or retained draft is open. If another program changes or removes the saved map, editing and
+saving stop without replacing that change; the draft remains in memory. Restore the original
+saved map before resuming and saving, and preserve the external version separately. The conflict
+dialog can export a separate JSON recovery copy; it will not overwrite an existing file.
+Keep that GM-only copy private. If all windows are closed during a conflict, the draft cannot be
+reopened until the original saved map is restored. The guard
+does not lock out other programs or older Almerion instances, and cannot guarantee against
+an external write racing the final file replacement. Close those programs while editing.
+Battle rewind still restores its recorded creatures and removes later additions, including token
+edits made in the editor; its confirmation explains this before proceeding.
+
 - **Map Objects (layers & drawings):** add image layers (**+ Add Layer**), reorder them
   (**↑ Forward** / **↓ Back**), and **Group Selected** / **Ungroup** them.
 - **Draw & Paint:** shapes and painted areas.
@@ -949,9 +968,8 @@ Open it from a map link in your notes, or with **Run Battle**.
 - **Terrain:** paint difficult ground, water or climbable areas. **Walls** toggles showing them.
 - **📽 Projector:** opens a clean copy of the map, without GM panels or health bars, for a
   second screen. Selecting a player character in the GM view shares their blue remaining
-  movement grid; selecting a monster or NPC does not share its grid. In a hosted online
-  session, the same player-facing image appears above the character sheet. **Esc** closes
-  the projector and stops sharing.
+  movement grid; selecting a monster or NPC does not share its grid. Online map-image
+  publication is disabled; the projector is local only. **Esc** closes the projector.
 - **⚔ Combat Music** and **Map Music:** see [Music](#14-music-and-sound).
 
 ---

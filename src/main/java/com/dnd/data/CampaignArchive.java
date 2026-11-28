@@ -192,6 +192,7 @@ public final class CampaignArchive {
                 return new Imported(target, snapshot.files().size(), 0, 0, null);
             }
             Path target = existing.get();
+            try (var writer = LiveMapDrafts.beginWrite(target)) {
             List<FileEntry> add = new ArrayList<>(), replace = new ArrayList<>();
             int kept = 0;
             for (FileEntry entry : snapshot.files()) {
@@ -240,6 +241,7 @@ public final class CampaignArchive {
                 throw new IOException("Campaign import could not finish; original replaced files are backed up at " + backup, failure);
             }
             return new Imported(target, add.size(), replace.size(), kept, backup);
+            }
         } finally {
             if (Files.exists(staging)) {
                 try (var files = Files.walk(staging)) {

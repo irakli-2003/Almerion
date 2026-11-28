@@ -270,6 +270,27 @@ public abstract class BaseScene {
         alert.showAndWait();
     }
 
+    protected void showMapConflict(com.dnd.data.LiveMapDrafts.Draft draft, Throwable error) {
+        var export = new javafx.scene.control.ButtonType("Export draft...", javafx.scene.control.ButtonBar.ButtonData.OTHER);
+        var alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR,
+            friendlyError(error) + "\n\nExport a separate recovery copy before resolving the conflict.",
+            export, javafx.scene.control.ButtonType.OK);
+        alert.setHeaderText("Shared map conflict");
+        styleDialog(alert);
+        if (alert.showAndWait().orElse(javafx.scene.control.ButtonType.OK) != export) return;
+        var chooser = new javafx.stage.FileChooser();
+        chooser.setTitle("Export map draft");
+        chooser.setInitialFileName("map-draft.json");
+        var file = chooser.showSaveDialog(uiSession.primaryStage());
+        if (file == null) return;
+        try {
+            draft.export(file.toPath());
+            showInfo("Map draft exported", "The recovery copy contains the complete GM map. Keep it private.");
+        } catch (java.io.IOException failure) {
+            showError("Could not export map draft", failure);
+        }
+    }
+
     protected void showInfo(String header, String text) {
         if (!isCurrentRole()) return;
         javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION);

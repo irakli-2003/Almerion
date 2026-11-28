@@ -111,6 +111,7 @@ public final class CampaignRepo {
 
     /** Puts the set-aside version back in place of the current file (the copy is removed). */
     public static void restoreSetAside(Path folder, SetAside copy) throws IOException {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder)) {
         Path source = folder.resolve(copy.copy()).normalize();
         Path target = folder.resolve(copy.original()).normalize();
         if (!source.startsWith(folder.normalize()) || !target.startsWith(folder.normalize())) {
@@ -118,6 +119,7 @@ public final class CampaignRepo {
         }
         Files.createDirectories(target.getParent());
         Files.move(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** Keeps the current file and deletes the set-aside copy. */
@@ -236,7 +238,7 @@ public final class CampaignRepo {
      * empty repository (everything is pushed) and for one that already has the campaign (merged).
      */
     public Result connect(String remoteUrl) {
-        try {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder)) {
             Files.createDirectories(folder);
             try (Git git = isRepository(folder) ? Git.open(folder.toFile())
                     : Git.init().setDirectory(folder.toFile()).setInitialBranch(DEFAULT_BRANCH).call()) {
@@ -259,20 +261,24 @@ public final class CampaignRepo {
 
     /** Clones {@code remoteUrl} into {@code target}, which must not exist yet. */
     public static Result cloneInto(String remoteUrl, Path target, CredentialsProvider credentials, Identity identity) {
-        if (Files.exists(target)) return Result.of(Outcome.FAILED, "A campaign folder named \""
-            + target.getFileName() + "\" already exists.");
-        try (Git git = Git.cloneRepository().setURI(remoteUrl).setDirectory(target.toFile())
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(target)) {
+            if (Files.exists(target)) return Result.of(Outcome.FAILED, "A campaign folder named \""
+                + target.getFileName() + "\" already exists.");
+            try (Git git = Git.cloneRepository().setURI(remoteUrl).setDirectory(target.toFile())
                 .setNoCheckout(true).setCredentialsProvider(credentials).setTimeout(TIMEOUT_SECONDS).call()) {
-            CampaignRepo repo = new CampaignRepo(target, credentials, identity);
-            repo.configure(git);
-            if (git.getRepository().resolve(Constants.HEAD) != null) {
-                git.checkout().setName(git.getRepository().getBranch()).call();
+                CampaignRepo repo = new CampaignRepo(target, credentials, identity);
+                repo.configure(git);
+                if (git.getRepository().resolve(Constants.HEAD) != null) {
+                    git.checkout().setName(git.getRepository().getBranch()).call();
+                }
+                git.getRepository().getConfig().setBoolean("almerion", null, "sync", true);
+                git.getRepository().getConfig().save();
+                return Result.of(Outcome.SYNCED, "Downloaded.");
+            } catch (Exception e) {
+                deleteRecursively(target);
+                return failure(e);
             }
-            git.getRepository().getConfig().setBoolean("almerion", null, "sync", true);
-            git.getRepository().getConfig().save();
-            return Result.of(Outcome.SYNCED, "Downloaded.");
-        } catch (Exception e) {
-            deleteRecursively(target);
+        } catch (IllegalStateException e) {
             return failure(e);
         }
     }
@@ -298,7 +304,7 @@ public final class CampaignRepo {
      */
     public Result recoverIndexLock() {
         Path lock = folder.resolve(".git/index.lock");
-        try {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder)) {
             if (hasIndexLock(folder)) {
                 if (!Files.isRegularFile(lock, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     return Result.of(Outcome.FAILED, "The index lock is not a regular file. It was not changed.");
@@ -308,16 +314,17 @@ public final class CampaignRepo {
                 Path backup = backups.resolve("index.lock-" + java.util.UUID.randomUUID());
                 Files.move(lock, backup);
             }
-        } catch (IOException e) {
+            return sync();
+        } catch (IOException | IllegalStateException e) {
             return Result.of(Outcome.FAILED, "Could not back up the index lock. Close other Almerion and Git"
                 + " programs and check the campaign folder permissions, then try again.\n\n" + rootMessage(e));
         }
-        return sync();
     }
 
     /** User-confirmed repair of earlier rejected uploads; published commits and working files stay intact. */
     public Result repairOversizedHistory() {
-        try (Git git = Git.open(folder.toFile())) {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder);
+             Git git = Git.open(folder.toFile())) {
             if (hasIndexLock(folder)) return Result.of(Outcome.FAILED,
                 "Git is locked. Close other Git operations before repairing campaign history.");
             configure(git);
@@ -344,7 +351,8 @@ public final class CampaignRepo {
     }
 
     private Result resolve(Map<String, Choice> choices, boolean closing) {
-        try (Git git = Git.open(folder.toFile())) {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder);
+             Git git = Git.open(folder.toFile())) {
             configure(git);
             ensureGitignore();
             commitLocal(git);
@@ -368,7 +376,8 @@ public final class CampaignRepo {
 
     /** Commits and pushes without touching the working files - safe while the campaign is open. */
     public Result commitAndPush() {
-        try (Git git = Git.open(folder.toFile())) {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder);
+             Git git = Git.open(folder.toFile())) {
             configure(git);
             commitLocal(git);
             return push(git);

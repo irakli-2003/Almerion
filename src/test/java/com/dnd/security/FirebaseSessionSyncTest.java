@@ -44,7 +44,7 @@ public class FirebaseSessionSyncTest {
     }
 
     @Test
-    public void projectorIsHostOnlyEncryptedBoundedAndSurvivesSnapshotPush() {
+    public void projectorPublicationIsDisabledAndOnlyHostCanClearOldFrames() {
         var store = new LocalCloudStore();
         String id = FirebaseSessionSync.generateSessionId();
         String key = FirebaseSessionSync.generateSessionId();
@@ -52,7 +52,10 @@ public class FirebaseSessionSyncTest {
         var player = FirebaseSessionSync.fromToken(host.token());
         byte[] image = {1, 2, 3, 4};
         host.push("{\"campaign\":\"test\"}");
-        host.publishProjector(image);
+        assertThrows(FirebaseSessionSync.SyncException.class, () -> host.publishProjector(image));
+        assertNull(store.get(id + "/projector"));
+        store.put(id + "/projector", SessionCipher.encrypt(System.currentTimeMillis() + ":"
+            + Base64.getEncoder().encodeToString(image), key));
         String ciphertext = store.get(id + "/projector").asText();
         assertFalse(ciphertext.contains(Base64.getEncoder().encodeToString(image)));
         assertArrayEquals(image, FirebaseSessionSync.decodeProjector(SessionCipher.decrypt(ciphertext, key), System.currentTimeMillis()));
@@ -60,7 +63,6 @@ public class FirebaseSessionSyncTest {
         assertEquals(ciphertext, store.get(id + "/projector").asText());
         assertThrows(FirebaseSessionSync.SyncException.class, () -> player.publishProjector(image));
         assertThrows(FirebaseSessionSync.SyncException.class, player::clearProjector);
-        assertThrows(FirebaseSessionSync.SyncException.class, () -> host.publishProjector(new byte[1_000_001]));
         host.clearProjector();
         assertNull(store.get(id + "/projector"));
     }
@@ -75,7 +77,7 @@ public class FirebaseSessionSyncTest {
     }
 
     @Test
-    public void projectorPublishesRenderedPngAndClearsOnClose() throws Exception {
+    public void projectorClearsOldFramesButDoesNotPublishNewOnes() throws Exception {
         var ready = new java.util.concurrent.CountDownLatch(1);
         try {
             javafx.application.Platform.startup(() -> {
@@ -90,6 +92,7 @@ public class FirebaseSessionSyncTest {
         String id = FirebaseSessionSync.generateSessionId(), key = FirebaseSessionSync.generateSessionId();
         var host = new FirebaseSessionSync("https://database.example.test", id, key, store, "host", "campaign");
         host.push("{}");
+        store.put(id + "/projector", SessionCipher.encrypt(System.currentTimeMillis() + ":AQID", key));
         var window = new com.dnd.ui.scenes.ProjectorWindow(temp.getRoot().toPath(), () -> host,
             message -> { throw new AssertionError(message); });
         var opened = new java.util.concurrent.CountDownLatch(1);
@@ -102,15 +105,10 @@ public class FirebaseSessionSyncTest {
         assertTrue(opened.await(20, java.util.concurrent.TimeUnit.SECONDS));
         try {
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
-            while (store.get(id + "/projector") == null && System.nanoTime() < deadline) Thread.sleep(50);
-            var frame = store.get(id + "/projector");
-            assertNotNull(frame);
-            String decrypted = SessionCipher.decrypt(frame.asText(), key);
-            assertFalse(decrypted.contains("Private name"));
-            byte[] png = FirebaseSessionSync.decodeProjector(decrypted, System.currentTimeMillis());
-            var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
-            assertNotNull(image);
-            assertTrue(image.getWidth() <= 640 && image.getHeight() <= 360);
+            while (store.get(id + "/projector") != null && System.nanoTime() < deadline) Thread.sleep(50);
+            assertNull(store.get(id + "/projector"));
+            Thread.sleep(3500);
+            assertNull(store.get(id + "/projector"));
         } finally {
             var closed = new java.util.concurrent.CountDownLatch(1);
             javafx.application.Platform.runLater(() -> { window.close(); closed.countDown(); });

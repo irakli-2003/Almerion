@@ -154,6 +154,42 @@ public class CampaignCloseTest {
         }
     }
 
+    @Test public void unsyncedCampaignCannotCloseWithRetainedMapDraft() throws Exception {
+        var folder = temp.newFolder("draft-campaign").toPath();
+        var repos = new com.dnd.data.CampaignRepositories(folder);
+        repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
+        onFx(() -> {
+            var stage = new Stage();
+            var storage = new CampaignStorage(folder);
+            var cli = new CliSession(storage, null);
+            cli.setCampaignContext(new CampaignContext("Test campaign", folder));
+            var session = new UiSession(cli, storage, stage);
+            var user = new User();
+            user.setUsername("GM");
+            session.setCurrentUser(user);
+            session.setDm(true);
+            var router = new SceneRouter(session, stage, path -> false,
+                path -> { throw new AssertionError("Unsynced campaigns must not sync"); });
+            router.goTo(SceneType.STORYLINE);
+            stage.show();
+            var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
+            draft.map().getCell(0, 0).setPassable(false);
+            draft.release();
+            var departures = new AtomicInteger();
+            router.leaveCampaign(departures::incrementAndGet);
+            assertEquals(0, departures.get());
+            var notice = Window.getWindows().stream().filter(w -> w.isShowing() && w != stage)
+                .findFirst().orElseThrow();
+            notice.hide();
+            var reopened = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
+            reopened.save();
+            reopened.release();
+            router.leaveCampaign(departures::incrementAndGet);
+            assertEquals(1, departures.get());
+            stage.hide();
+        });
+    }
+
     private static void onFx(Runnable runnable) throws Exception {
         var done = new CompletableFuture<Void>();
         Platform.runLater(() -> {

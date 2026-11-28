@@ -75,7 +75,20 @@ public final class PlayerModeUi {
                 stage.close();
             } else window.hide();
         }
+
         return Window.getWindows().stream().noneMatch(window -> window != primary && window.isShowing());
+    }
+
+    public static boolean closeBattleWindows() {
+        for (Window window : new ArrayList<>(Window.getWindows())) {
+            if (!(window instanceof Stage stage) || !stage.isShowing()
+                    || !stage.getProperties().containsKey("almerion.map")) continue;
+            WindowEvent request = new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST);
+            Event.fireEvent(stage, request);
+            if (stage.isShowing() && request.isConsumed()) return false;
+            stage.close();
+        }
+        return true;
     }
 
     public static HBox banner(BaseScene owner) {

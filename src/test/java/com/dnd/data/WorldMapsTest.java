@@ -18,6 +18,25 @@ public class WorldMapsTest {
     }
 
     @Test
+    public void liveDraftAllowsWorldBrowsingButBlocksWholeLocationCreation() throws Exception {
+        var repos = repos();
+        var worlds = new WorldMaps(repos);
+        GameMap world = worlds.ensure().getFirst();
+        var draft = LiveMapDrafts.acquire(repos, world.getId());
+        var ids = new CampaignPaths(repos.campaignRoot()).idRegistryFile();
+        byte[] before = java.nio.file.Files.readAllBytes(ids);
+        try {
+            assertEquals(1, worlds.ensure().size());
+            assertThrows(IllegalStateException.class,
+                () -> worlds.createLocation("Castle", null, 2, 2, world.getId(), 1, 1));
+            assertArrayEquals(before, java.nio.file.Files.readAllBytes(ids));
+            assertEquals(1, repos.maps().list().size());
+        } finally {
+            draft.release();
+        }
+    }
+
+    @Test
     public void editorLayoutSavesPinsButPreservesTheCurrentPartyPosition() {
         CampaignRepositories repos = repos();
         WorldMaps worlds = new WorldMaps(repos);

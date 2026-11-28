@@ -66,6 +66,7 @@ public final class OperationHistory {
         Kind kind = name.equals("players.json") && parent.equals("players")
             ? Kind.PLAYERS : name.equals("maps.json") && parent.equals("world") ? Kind.MAPS : null;
         Path root = absolute.getParent().getParent();
+        try (var writer = kind == Kind.MAPS ? LiveMapDrafts.beginCatalogueWrite(root) : null) {
         if (kind == null || !Files.exists(absolute) || CampaignMeta.idOf(root).isEmpty()) {
             atomicWrite(absolute, bytes);
             return;
@@ -78,6 +79,7 @@ public final class OperationHistory {
             var after = JsonMappers.create().readTree(bytes);
             history.save(root.relativize(absolute).toString().replace('\\', '/'), kind,
                 differences(kind, before, after), null, absolute, bytes, null, null, null, hash(previous));
+        }
         }
     }
 
@@ -179,18 +181,22 @@ public final class OperationHistory {
     }
 
     public void undoLatest(PrivateAccount account) throws IOException {
+        try (var writer = LiveMapDrafts.beginWrite(campaign)) {
         synchronized (LOCK) {
             Action action = cursor().nextUndo();
             if (action == null) throw new IOException("There is no saved action to undo.");
             undo(action, account);
         }
+        }
     }
 
     public void redoLatest(PrivateAccount account) throws IOException {
+        try (var writer = LiveMapDrafts.beginWrite(campaign)) {
         synchronized (LOCK) {
             Action action = cursor().nextRedo();
             if (action == null) throw new IOException("There is no undone action to redo.");
             undo(action, account);
+        }
         }
     }
 
@@ -250,6 +256,7 @@ public final class OperationHistory {
     }
 
     public void undo(Action action, PrivateAccount account) throws IOException {
+        try (var writer = LiveMapDrafts.beginWrite(campaign)) {
         synchronized (LOCK) {
             var actions = list();
             if (!actions.contains(action) || actions.stream().anyMatch(a -> action.id().equals(a.undoOf()))) {
@@ -279,6 +286,7 @@ public final class OperationHistory {
                 d.afterPresent(), d.after(), d.beforePresent(), d.before())).toList();
             save(action.path(), kind, reversed, source.privateRaw(), source.file(), bytes, account, action.id(),
                 action.equals(cursor.nextRedo()), source.revision());
+        }
         }
     }
 

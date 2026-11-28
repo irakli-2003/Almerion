@@ -258,6 +258,14 @@ public final class CampaignSyncService {
     }
 
     static CampaignRepo.Result withCampaignLock(Path folder, java.util.function.Supplier<CampaignRepo.Result> job) {
+        try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder)) {
+            return withCampaignFileLock(folder, job);
+        } catch (IllegalStateException conflict) {
+            return CampaignRepo.Result.of(CampaignRepo.Outcome.FAILED, conflict.getMessage());
+        }
+    }
+
+    private static CampaignRepo.Result withCampaignFileLock(Path folder, java.util.function.Supplier<CampaignRepo.Result> job) {
         if (!CampaignRepo.isRepository(folder)) return job.get();
         Path lockFile = folder.resolve(".git/almerion-sync.lock");
         try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE,

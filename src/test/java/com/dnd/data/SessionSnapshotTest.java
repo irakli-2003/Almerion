@@ -17,6 +17,23 @@ public class SessionSnapshotTest {
 
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void hydrationCannotReplaceAnOpenJoinedMapDraft() throws Exception {
+        String id = "test-draft-" + System.nanoTime();
+        Path joined = SessionSnapshot.hydrate("{}", id);
+        var repos = new CampaignRepositories(joined);
+        repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        try {
+            org.junit.Assert.assertThrows(IllegalStateException.class, () -> SessionSnapshot.hydrate("{}", id));
+            assertEquals("Map", repos.maps().getById("map").getName());
+        } finally {
+            draft.release();
+            try (var files = Files.walk(joined)) {
+                for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
     @Test public void savedCombatChangesAndAssignmentReachAnAlreadyJoinedSheet() throws Exception {
         var root = temp.newFolder("combat").toPath();
         var host = new CampaignRepositories(root);

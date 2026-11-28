@@ -271,6 +271,7 @@ public final class CampaignRestorePoints {
 
     /** Applies only selected files. Extra current files survive; an automatic pre-restore snapshot permits reversal. */
     public Point restore(Plan plan, Collection<String> selected, PrivateAccount account) throws IOException {
+        try (var writer = LiveMapDrafts.beginWrite(campaign)) {
         synchronized (LOCK) {
             if (selected == null || selected.isEmpty()) throw new IllegalArgumentException("Select files to restore.");
             Point stored = find(plan.point().id());
@@ -348,6 +349,7 @@ public final class CampaignRestorePoints {
             } finally {
                 deleteOwnedDirectory(staging);
             }
+        }
         }
     }
 

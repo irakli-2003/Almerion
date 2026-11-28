@@ -1,6 +1,7 @@
 package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.LiveMapDrafts;
 import com.dnd.model.world.map.*;
 import com.dnd.ui.*;
 import javafx.collections.ListChangeListener;
@@ -42,6 +43,9 @@ public class MapEditorScene extends BaseScene {
     }
 
     private GameMap map;
+    private LiveMapDrafts.Draft draft;
+    private boolean receivingSharedChange;
+    private boolean conflictReported;
     private CampaignRepositories repos;
     private Canvas canvas;
     private final javafx.scene.transform.Scale zoomTransform = new javafx.scene.transform.Scale(1, 1, 0, 0);
@@ -59,6 +63,7 @@ public class MapEditorScene extends BaseScene {
     // cursor (snapped to the grid) until it is released on another valid, empty box.
     private MapObject draggingToken;
     private int dragHoverCx = -1, dragHoverCy = -1;
+    private int tokenDragStartX = -1, tokenDragStartY = -1;
     /** The placed token last clicked; "Remove Selected Token" and Delete act on it. */
     private MapObject selectedToken;
     private ContextMenu tokenMenu;
@@ -93,8 +98,22 @@ public class MapEditorScene extends BaseScene {
 
     @Override
     public Scene build() {
+        try {
+            return buildEditor();
+        } catch (RuntimeException | Error failure) {
+            if (draft != null) {
+                draft.unlisten(this);
+                draft.release();
+                draft = null;
+            }
+            throw failure;
+        }
+    }
+
+    private Scene buildEditor() {
         repos = new CampaignRepositories(uiSession.campaignRoot());
-        map = repos.maps().getById(uiSession.getActiveMapId());
+        draft = LiveMapDrafts.acquire(repos, uiSession.getActiveMapId());
+        map = draft == null ? null : draft.map();
 
         VBox root = new VBox(0);
         root.getStyleClass().add("root");
@@ -156,6 +175,47 @@ public class MapEditorScene extends BaseScene {
         split.getItems().addAll(leftScroll, canvasScroll);
         root.getChildren().add(split);
         Scene scene = wrapInScene(root);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.DragEvent.DRAG_DROPPED, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+            if (!draftCurrent()) e.consume();
+        });
+        draft.listen(this, () -> {
+            receivingSharedChange = true;
+            try {
+                if (draggingToken != null && (!containsToken(draggingToken)
+                        || draggingToken.getPosition().getX() != tokenDragStartX
+                        || draggingToken.getPosition().getY() != tokenDragStartY)) {
+                    draggingToken = null;
+                    dragHoverCx = dragHoverCy = -1;
+                }
+                renderCanvas();
+            } finally {
+                receivingSharedChange = false;
+            }
+        });
+        scene.windowProperty().addListener((obs, previous, current) -> {
+            if (previous != null && current == null) {
+                draft.unlisten(this);
+                draft.release();
+            }
+        });
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
                 selectedToken = null;
@@ -815,6 +875,7 @@ public class MapEditorScene extends BaseScene {
         confirm.setHeaderText(null);
         styleDialog(confirm);
         if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        if (!containsToken(token)) return;
         map.removeObject(token);
         if (selectedToken == token) selectedToken = null;
         renderCanvas();
@@ -990,6 +1051,8 @@ public class MapEditorScene extends BaseScene {
                     if (tokenHere != null) {
                         selectedToken = tokenHere;
                         draggingToken = tokenHere;
+                        tokenDragStartX = tokenHere.getPosition().getX();
+                        tokenDragStartY = tokenHere.getPosition().getY();
                         dragHoverCx = tcx;
                         dragHoverCy = tcy;
                         break;
@@ -1324,7 +1387,9 @@ public class MapEditorScene extends BaseScene {
         draggingToken = null;
         dragHoverCx = -1;
         dragHoverCy = -1;
-        if (token == null) return;
+        if (token == null || !containsToken(token)
+                || token.getPosition().getX() != tokenDragStartX
+                || token.getPosition().getY() != tokenDragStartY) return;
         if (cx < 0 || cy < 0 || cx >= map.getWidth() || cy >= map.getHeight()) return;
         GridCell target = map.getCell(cx, cy);
         boolean occupiedByOther = target.getOccupants().stream()
@@ -1333,6 +1398,31 @@ public class MapEditorScene extends BaseScene {
             return;
         }
         map.moveObject(token, cx, cy);
+    }
+
+    private boolean containsToken(MapObject token) {
+        var position = token == null ? null : token.getPosition();
+        return position != null && position.getX() >= 0 && position.getY() >= 0
+            && position.getX() < map.getWidth() && position.getY() < map.getHeight()
+            && map.getCell(position.getX(), position.getY()).getOccupants().contains(token);
+    }
+
+    private boolean draftCurrent() {
+        try {
+            draft.requireCurrent();
+            conflictReported = false;
+            return true;
+        } catch (RuntimeException error) {
+            if (!conflictReported) {
+                conflictReported = true;
+                try {
+                    showMapConflict(draft, error);
+                } finally {
+                    conflictReported = false;
+                }
+            }
+            return false;
+        }
     }
 
     private void placeSelectedTokenAt(double px, double py) {
@@ -1575,6 +1665,7 @@ public class MapEditorScene extends BaseScene {
             };
             for (double[] c : corners) gc.fillRect(c[0] - hs / 2, c[1] - hs / 2, hs, hs);
         }
+        if (draft != null && !receivingSharedChange && draftCurrent()) draft.changed(this);
     }
 
     private void renderDrawing(GraphicsContext gc, Drawing d) {
@@ -1680,26 +1771,24 @@ public class MapEditorScene extends BaseScene {
     }
 
     @Override public boolean prepareHistoryChange() {
-        return confirmDiscard("Undo or redo reloads this map editor. Discard unsaved map edits and continue?"
-            + " Choose Cancel to return and save them first.");
+        return confirmSaved("Save the shared map before using undo or redo.");
     }
 
     @Override public boolean prepareCampaignClose() {
-        return confirmDiscard("Discard unsaved map edits and close the campaign? Choose Cancel to return and save them first.");
+        return confirmSaved("Save the shared map before closing the campaign.");
     }
 
-    private boolean confirmDiscard(String message) {
-        if (map == null || com.dnd.data.JsonMappers.create().valueToTree(map)
-            .equals(com.dnd.data.JsonMappers.create().valueToTree(repos.maps().getById(map.getId())))) return true;
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, message, ButtonType.OK, ButtonType.CANCEL);
-        styleDialog(confirm);
-        return confirm.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
+    private boolean confirmSaved(String message) {
+        if (draft == null || !draft.dirty()) return true;
+        Alert alert = new Alert(Alert.AlertType.WARNING, message, ButtonType.OK);
+        styleDialog(alert);
+        alert.showAndWait();
+        return false;
     }
 
     private void saveMap() {
         try {
-            if (map.isWorldMap()) new com.dnd.data.WorldMaps(repos).saveLayout(map);
-            else repos.maps().save(map);
+            draft.save();
             Alert alert = new Alert(Alert.AlertType.INFORMATION, "Map saved.", ButtonType.OK);
             styleDialog(alert);
             alert.showAndWait();
@@ -1721,8 +1810,9 @@ public class MapEditorScene extends BaseScene {
             try {
                 repos.maps().validateName(name, map.getId());
                 map.setName(name.strip());
-                repos.maps().save(map);
+                draft.save();
                 heading.setText("Map Editor: " + map.getName());
+                draft.changed(this);
             } catch (RuntimeException e) {
                 map.setName(previous);
                 showError("Could not rename map", e);

@@ -12,13 +12,18 @@ import java.util.Objects;
 
 /** Campaign maps have unique location names; templates never enter this repository. */
 public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
+    private final Path campaignRoot;
+
     public MapRepository(Path path, ObjectMapper mapper) {
         super(path, mapper, MapCatalog::new, MapCatalog.class,
             MapCatalog::getMaps, MapCatalog::setMaps, GameMap::getId);
-        try {
-            OperationHistory.ensureMapIds(path);
-        } catch (java.io.IOException e) {
-            throw new DataAccessException("Could not establish stable battle-token identities.", e);
+        campaignRoot = path.toAbsolutePath().normalize().getParent().getParent();
+        if (!LiveMapDrafts.hasOpen(campaignRoot)) {
+            try (var writer = LiveMapDrafts.beginWrite(campaignRoot)) {
+                OperationHistory.ensureMapIds(path);
+            } catch (java.io.IOException e) {
+                throw new DataAccessException("Could not establish stable battle-token identities.", e);
+            }
         }
     }
 
@@ -49,9 +54,45 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
         map.setName(map.getName().strip());
     }
 
-    @Override public void add(GameMap map) { validate(map, true); super.add(map); }
-    @Override public void update(GameMap map) { validate(map, false); keepWorldState(map); super.update(map); }
-    @Override public void save(GameMap map) { validate(map, false); keepWorldState(map); super.save(map); }
+    @Override public void add(GameMap map) {
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
+            validate(map, true);
+            super.add(map);
+        }
+    }
+
+    @Override public void update(GameMap map) {
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
+            validate(map, false);
+            keepWorldState(map);
+            super.update(map);
+        }
+    }
+
+    @Override public void save(GameMap map) {
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
+            validate(map, false);
+            keepWorldState(map);
+            super.save(map);
+        }
+    }
+
+    @Override public void updateIfUnchanged(GameMap expected, GameMap replacement) {
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
+            super.updateIfUnchanged(expected, replacement);
+        }
+    }
+
+    void saveDraft(GameMap expected, GameMap map) {
+        validate(map, false);
+        if (map.isWorldMap()) {
+            for (var pin : map.getMapLinks()) {
+                if (Objects.equals(map.getId(), pin.getMapId()) || getById(pin.getMapId()) == null)
+                    throw new IllegalArgumentException("Choose a map to link to.");
+            }
+        }
+        super.updateIfUnchanged(expected, map);
+    }
 
     /**
      * World pins, the world flag and the party marker belong to the World Map panel. Battle and
@@ -67,13 +108,16 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
 
     /** Saves a map including its world state; only {@link WorldMaps} should call this. */
     void saveWorldState(GameMap map) {
-        validate(map, false);
-        super.save(map);
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
+            validate(map, false);
+            super.save(map);
+        }
     }
 
     /** Refuses to delete the campaign's last world map and removes pins leading to a deleted map. */
     @Override
     public boolean delete(String id) {
+        try (var ignored = LiveMapDrafts.beginWrite(campaignRoot)) {
         GameMap target = id == null ? null : getById(id);
         if (target != null && target.isWorldMap()
             && list().stream().filter(GameMap::isWorldMap).count() <= 1) {
@@ -86,6 +130,7 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
             }
         }
         return deleted;
+        }
     }
 
     private static String nameKey(String name) {

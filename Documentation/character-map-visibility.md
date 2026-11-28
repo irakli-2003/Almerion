@@ -6,13 +6,21 @@
    configure a placed player token's range and reveal/hide overrides. The
    calculation produces a separate current view and coordinate deltas.
 2. **Still needed:** change notifications from map, token, scene and GM actions;
-   a player view and a secure live integration. Existing desktop and CLI player
-   renderers are unchanged and are not secure player views.
-3. **Before any web release:** establish authenticated session-to-character
+   player views and a secure live integration for both desktop and web. The
+   desktop LOS foundation calculates coordinate deltas but does not publish or
+   consume them. Existing desktop and CLI player renderers are not secure views.
+3. **Before any online map release:** establish authenticated session-to-character
    authorization and scene lifecycle; implement a GM-side, visibility-filtered
    player projection and a secure asset pipeline; then connect ordered,
    event-driven updates with reconnection and revocation tests. Nothing here
    publishes data, authorizes a player, or secures Firebase.
+
+The released desktop online projector repeatedly shares whole rendered images;
+it does not use small change updates. The unreleased desktop privacy safeguard
+disables that unsafe sharing. The replacement is intended to give both desktop
+and web players an authorized initial view and subsequent small, event-driven
+updates, without resending the complete image for every movement. A local
+renderer may still redraw its canvas; that is separate from network transfer.
 
 ## GM-side contract
 

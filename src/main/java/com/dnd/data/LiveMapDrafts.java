@@ -1,7 +1,10 @@
 package com.dnd.data;
 
 import com.dnd.model.world.map.GameMap;
+import com.dnd.model.world.map.PlayerToken;
+import com.dnd.model.world.map.CharacterVisibilityLifecycle;
 import com.fasterxml.jackson.databind.JsonNode;
+import javafx.application.Platform;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -113,6 +116,10 @@ public final class LiveMapDrafts {
         private final GameMap map;
         private final Map<Object, Runnable> listeners = new IdentityHashMap<>();
         private final Map<Object, Runnable> saveHooks = new IdentityHashMap<>();
+        private final Map<Object, Runnable> visibilityInvalidators = new IdentityHashMap<>();
+        private final Object visibilityLock = new Object();
+        private final CharacterVisibilityLifecycle visibility = new CharacterVisibilityLifecycle(visibilityLock);
+        private boolean visibilityActive;
         private JsonNode baseline;
         private JsonNode expected;
         private int references;
@@ -138,6 +145,9 @@ public final class LiveMapDrafts {
         public void unlisten(Object owner) {
             listeners.remove(owner);
             saveHooks.remove(owner);
+            synchronized (visibilityLock) {
+                visibilityInvalidators.remove(owner);
+            }
         }
 
         public void beforeSave(Object owner, Runnable hook) {
@@ -145,13 +155,89 @@ public final class LiveMapDrafts {
         }
 
         public void changed(Object source) {
+            invalidateVisibility();
             for (var entry : new ArrayList<>(listeners.entrySet())) {
                 if (entry.getKey() != source) entry.getValue().run();
             }
         }
 
+        /** GM preview only. Results must be consumed immediately on the JavaFX thread. */
+        public CharacterVisibilityLifecycle.Event previewVisibility(String sceneId, PlayerToken token) {
+            requireVisibilityThread();
+            invalidateVisibility();
+            requireAttached();
+            requireCurrent();
+            synchronized (visibilityLock) {
+                var result = visibility.activate(sceneId, map, token);
+                visibilityActive = result instanceof CharacterVisibilityLifecycle.Change;
+                return result;
+            }
+        }
+
+        /** Runs a covered in-memory mutation after revoking the current GM preview. */
+        public void mutateVisibility(Runnable mutation) {
+            requireVisibilityThread();
+            invalidateVisibility();
+            requireAttached();
+            requireCurrent();
+            synchronized (visibilityLock) {
+                Objects.requireNonNull(mutation).run();
+            }
+        }
+
+        public void listenVisibilityInvalidation(Object owner, Runnable invalidator) {
+            requireVisibilityThread();
+            synchronized (visibilityLock) {
+                visibilityInvalidators.put(Objects.requireNonNull(owner), Objects.requireNonNull(invalidator));
+            }
+        }
+
+        private void invalidateVisibility() {
+            Map<Object, Runnable> callbacks;
+            synchronized (visibilityLock) {
+                if (!visibilityActive) return;
+                visibility.invalidate("The shared map changed or became unavailable.");
+                visibilityActive = false;
+                callbacks = new IdentityHashMap<>(visibilityInvalidators);
+            }
+            Runnable notify = () -> dispatchInvalidators(callbacks);
+            if (Platform.isFxApplicationThread() && !Thread.holdsLock(LiveMapDrafts.class))
+                notify.run();
+            else Platform.runLater(notify);
+        }
+
+        private void dispatchInvalidators(Map<Object, Runnable> callbacks) {
+            Throwable failure = null;
+            for (var entry : callbacks.entrySet()) {
+                synchronized (visibilityLock) {
+                    if (visibilityInvalidators.get(entry.getKey()) != entry.getValue()) continue;
+                }
+                try {
+                    entry.getValue().run();
+                } catch (RuntimeException | Error error) {
+                    if (failure == null) failure = error;
+                    else if (failure != error) failure.addSuppressed(error);
+                }
+            }
+            if (failure instanceof RuntimeException error) throw error;
+            if (failure instanceof Error error) throw error;
+        }
+
+        private void requireAttached() {
+            synchronized (LiveMapDrafts.class) {
+                if (references <= 0 || DRAFTS.getOrDefault(root, Map.of()).get(map.getId()) != this)
+                    throw new IllegalStateException("The map draft is no longer attached to a window.");
+            }
+        }
+
+        private static void requireVisibilityThread() {
+            if (!Platform.isFxApplicationThread())
+                throw new IllegalStateException("Shared map visibility requires the JavaFX thread.");
+        }
+
         /** Saves the complete shared draft, refusing changes made outside this draft. */
         public void save() {
+            invalidateVisibility();
             requireCurrent();
             for (Runnable hook : new ArrayList<>(saveHooks.values())) hook.run();
             if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
@@ -175,13 +261,17 @@ public final class LiveMapDrafts {
         }
 
         public void requireCurrent() {
-            if (!java.nio.file.Files.isRegularFile(new CampaignPaths(root).mapsFile(),
-                    java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                throw new IllegalStateException("The saved map catalogue is missing or inaccessible. The draft is retained.");
-            }
-
-            if (!repos.maps().isCurrent(map.getId(), expected)) {
-                throw new IllegalStateException("The saved map changed outside this window. The draft is retained; restore the previous saved map before saving, or copy your edits elsewhere.");
+            try {
+                if (!java.nio.file.Files.isRegularFile(new CampaignPaths(root).mapsFile(),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalStateException("The saved map catalogue is missing or inaccessible. The draft is retained.");
+                }
+                if (!repos.maps().isCurrent(map.getId(), expected)) {
+                    throw new IllegalStateException("The saved map changed outside this window. The draft is retained; restore the previous saved map before saving, or copy your edits elsewhere.");
+                }
+            } catch (RuntimeException error) {
+                invalidateVisibility();
+                throw error;
             }
         }
 
@@ -194,6 +284,7 @@ public final class LiveMapDrafts {
 
         /** Dirty drafts remain available to reopen rather than disappearing on navigation. */
         public void release() {
+            invalidateVisibility();
             synchronized (LiveMapDrafts.class) {
                 if (references <= 0) throw new IllegalStateException("Map draft was already released.");
                 references--;

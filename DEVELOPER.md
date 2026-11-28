@@ -297,6 +297,19 @@ previously published frames on open and close; older clients may still see an un
 The Firebase projector publication API rejects writes; do not re-enable it until
 cross-process map-write exclusivity and player visibility are addressed.
 
+The shared draft has a JavaFX-thread visibility boundary for the GM editor's
+one-shot sight preview. It invalidates that preview before covered sight-setting
+and brush edits, editor and battle token placement/movement/removal, and battle
+turn rewind; observed revision conflicts, saves, redraw notifications and draft
+release also revoke it. The boundary serializes these covered mutations and
+preview calculations on its own lock, not the entire mutable map API. Other
+editor/battle paths, direct model/list mutations, CLI operations and external
+writers are not comprehensively wired. History undo and campaign restore are
+blocked while a draft is open or retained rather than applied through it.
+Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
+events, expose them to players, or enable map publication. External writers can
+still race the revision check or final replacement.
+
 `node src\test\firebase\cloud-rules.mjs` exercises the combined deployed rules against the
 loopback emulator (same setup as below), including role spoofing, unsafe index writes,
 concurrent applications, private applicant reads, host impersonation and expiry.

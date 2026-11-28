@@ -34,6 +34,171 @@ import static org.junit.Assert.*;
 public class BattleMapWindowTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void battleMovementImmediatelyClearsEditorSightPreview() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            primary.setScene(scene);
+            primary.show();
+            Canvas editor = (Canvas) scene.lookup("#map-editor-canvas");
+            editor.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            editor.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            Button preview = (Button) scene.lookup("#character-sight-preview");
+            Label status = (Label) scene.lookup("#character-sight-preview-status");
+            preview.fire();
+            assertTrue(status.getText().contains("Dark cells"));
+            Canvas canvas = (Canvas) field(battle, "canvas");
+            canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
+            canvas.getOnMouseDragged().handle(mouse(MouseButton.PRIMARY, 72, 120));
+            assertEquals(1, player.getPosition().getX());
+            assertFalse("The preview must clear before the next queued battle render",
+                status.getText().contains("Dark cells"));
+            canvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 72, 120));
+            primary.setScene(new Scene(new VBox()));
+        });
+    }
+
+    @Test public void visibilityBoundaryRevokesBeforeFailureConflictAndRelease() throws Exception {
+        runBattle((battle, map, stage) -> {
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            Object owner = new Object();
+            var invalidations = new java.util.concurrent.atomic.AtomicInteger();
+            draft.listenVisibilityInvalidation(owner, invalidations::incrementAndGet);
+            try {
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                assertThrows(IllegalStateException.class,
+                    () -> new com.dnd.data.OperationHistory(sessionRoot(battle)).undoLatest(null));
+                assertEquals(0, invalidations.get());
+                assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> {
+                    assertEquals(1, invalidations.get());
+                    map.getCell(0, 0).setSightBlocking(true);
+                    throw new IllegalStateException("Mutation failed");
+                }));
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                var file = new com.dnd.data.CampaignPaths(sessionRoot(battle)).mapsFile();
+                byte[] original = java.nio.file.Files.readAllBytes(file);
+                var mapper = com.dnd.data.JsonMappers.create();
+                var external = mapper.readTree(original);
+                ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)).put("external", true);
+                java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
+                assertThrows(IllegalStateException.class, draft::requireCurrent);
+                assertEquals(2, invalidations.get());
+                java.nio.file.Files.write(file, original);
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                var extra = com.dnd.data.LiveMapDrafts.acquire(new CampaignRepositories(sessionRoot(battle)), map.getId());
+                extra.release();
+                assertEquals(3, invalidations.get());
+                Object failing = new Object();
+                draft.listenVisibilityInvalidation(failing, () -> { throw new IllegalStateException("Invalidator failed"); });
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(
+                    () -> map.getCell(1, 0).setSightBlocking(true)));
+                assertEquals(4, invalidations.get());
+                assertEquals(Boolean.FALSE, map.getCell(1, 0).getSightBlocking());
+                draft.unlisten(failing);
+                var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+                try {
+                    assertTrue(executor.submit(() -> {
+                        try { draft.previewVisibility("scene", player); return false; }
+                        catch (IllegalStateException expected) { return true; }
+                    }).get(5, TimeUnit.SECONDS));
+                } finally { executor.shutdownNow(); }
+                stage.close();
+                assertThrows(IllegalStateException.class, () -> draft.previewVisibility("scene", player));
+            } finally { draft.unlisten(owner); }
+        });
+    }
+
+    @Test public void dispatchedSightStrokeRefusesAnExternalConflict() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            primary.setScene(scene);
+            primary.show();
+            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
+            ((ChoiceBox<?>) scene.lookup("#sight-classification-brush")).getSelectionModel().select(2);
+            var file = new com.dnd.data.CampaignPaths(session.campaignRoot()).mapsFile();
+            byte[] original = java.nio.file.Files.readAllBytes(file);
+            var mapper = com.dnd.data.JsonMappers.create();
+            var external = mapper.readTree(original);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)).put("external", true);
+            java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
+            Platform.runLater(() -> ((Button) dialogPane(primary).lookupButton(ButtonType.OK)).fire());
+            Canvas canvas = (Canvas) scene.lookup("#map-editor-canvas");
+            AtomicReference<String> coordinates = new AtomicReference<>();
+            canvas.addEventFilter(MouseEvent.MOUSE_PRESSED,
+                event -> coordinates.set(event.getX() + "," + event.getY()));
+            javafx.event.Event.fireEvent(canvas, canvasPress(canvas, 72, 72));
+            assertTrue(map.getGrid().stream().flatMap(java.util.Collection::stream)
+                .noneMatch(cell -> Boolean.TRUE.equals(cell.getSightBlocking())));
+            assertTrue(mapper.readTree(file.toFile()).path("maps").get(0).path("external").asBoolean());
+            java.nio.file.Files.write(file, original);
+            javafx.event.Event.fireEvent(canvas, canvasPress(canvas, 72, 72));
+            assertTrue("dispatched coordinates: " + coordinates.get(), map.getGrid().stream().flatMap(java.util.Collection::stream)
+                .anyMatch(cell -> Boolean.TRUE.equals(cell.getSightBlocking())));
+            primary.setScene(new Scene(new VBox()));
+        });
+    }
+
+    @Test public void editorSightAndRemovalInvalidateBeforeTheMutation() throws Exception {
+        runBattle((battle, map, battleStage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            Stage primary = session.primaryStage();
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            session.setActiveMapId(map.getId());
+            Scene scene = new MapEditorScene(session).build();
+            primary.setScene(scene);
+            primary.show();
+            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
+            ((ChoiceBox<?>) scene.lookup("#sight-classification-brush")).getSelectionModel().select(2);
+            Object owner = new Object();
+            var before = new ArrayList<Boolean>();
+            var present = new ArrayList<Boolean>();
+            draft.listenVisibilityInvalidation(owner, () -> {
+                before.add(map.getCell(3, 2).getSightBlocking());
+                present.add(map.getCell(2, 2).getOccupants().contains(player));
+            });
+            try {
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                Canvas canvas = (Canvas) scene.lookup("#map-editor-canvas");
+                canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 168, 120));
+                assertEquals(java.util.List.of(false), before);
+                assertEquals(Boolean.TRUE, map.getCell(3, 2).getSightBlocking());
+                ((ToggleButton) scene.getRoot().lookupAll(".toggle-button").stream()
+                    .filter(n -> n instanceof ToggleButton b && b.getText().equals("Select/Move"))
+                    .findFirst().orElseThrow()).fire();
+                canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
+                canvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                Platform.runLater(() -> ((Button) dialogPane(primary).lookupButton(ButtonType.OK)).fire());
+                button(primary, "Remove Selected Token").fire();
+                assertEquals(2, before.size());
+                assertEquals(java.util.List.of(true, true), present);
+                assertTrue(map.getCell(2, 2).getOccupants().isEmpty());
+            } finally {
+                draft.unlisten(owner);
+                primary.setScene(new Scene(new VBox()));
+            }
+        });
+    }
+
+    private static Path sessionRoot(BattleMapWindow battle) throws Exception {
+        return ((UiSession) field(battle, "uiSession")).campaignRoot();
+    }
+
     @Test public void editorAddedPlayerUsesLatestSheetBeforeBattleSave() throws Exception {
         runBattle((battle, map, battleStage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
@@ -429,6 +594,12 @@ public class BattleMapWindowTest {
             TokenSupport.combatOf(second).applyDamage(8);
             history.record(map, rabbit, 2);
             ((com.dnd.model.combat.InitiativeTracker) field(battle, "initiative")).restore(rabbit, 2);
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            ((PlayerToken) first).setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            Object visibilityOwner = new Object();
+            var invalidations = new java.util.concurrent.atomic.AtomicInteger();
+            draft.listenVisibilityInvalidation(visibilityOwner, invalidations::incrementAndGet);
             AtomicReference<Throwable> nested = new AtomicReference<>();
             Platform.runLater(() -> {
                 try {
@@ -449,11 +620,15 @@ public class BattleMapWindowTest {
                             .getChildren().getFirst()).getText();
                         total.getEditor().setText(name.equals("Success") ? "17" : "16");
                     }
+                    assertTrue(draft.previewVisibility("rewind-test", (PlayerToken) first)
+                        instanceof CharacterVisibilityLifecycle.Change);
                     ((Button) pane.lookupButton(ButtonType.OK)).fire();
                 } catch (Throwable t) { nested.set(t); closeDialogs(stage); }
             });
             useRabbitAbility(battle, stage);
             if (nested.get() != null) throw new AssertionError(nested.get());
+            assertEquals(1, invalidations.get());
+            draft.unlisten(visibilityOwner);
             assertEquals(19, TokenSupport.combatOf(rabbit).getCurrentHitPoints());
             assertEquals(18, TokenSupport.combatOf(rabbit).getCurrentMana());
             assertEquals(13, TokenSupport.combatOf(first).getCurrentHitPoints());
@@ -872,5 +1047,13 @@ public class BattleMapWindowTest {
     private static MouseEvent mouse(MouseButton button, double x, double y) {
         return new MouseEvent(MouseEvent.MOUSE_PRESSED, x, y, x, y, button, 1,
             false, false, false, false, false, false, false, false, false, true, null);
+    }
+
+    private static MouseEvent canvasPress(Canvas canvas, double x, double y) {
+        var screen = canvas.localToScreen(x, y);
+        var scene = canvas.localToScene(x, y);
+        return new MouseEvent(canvas, canvas, MouseEvent.MOUSE_PRESSED, scene.getX(), scene.getY(), screen.getX(), screen.getY(),
+            MouseButton.PRIMARY, 1, false, false, false, false, true, false, false, false, false, true,
+            new javafx.scene.input.PickResult(canvas, scene.getX(), scene.getY()));
     }
 }

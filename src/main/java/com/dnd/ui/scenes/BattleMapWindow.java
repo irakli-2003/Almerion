@@ -757,7 +757,7 @@ public class BattleMapWindow {
         }
 
         try {
-            map.moveObject(token, cx, cy);
+            if (!mutateVisibility(() -> map.moveObject(token, cx, cy))) return;
             if (token == dragging) {
                 dragLastX = cx;
                 dragLastY = cy;
@@ -792,9 +792,11 @@ public class BattleMapWindow {
             status("Choose an unoccupied destination.");
             return;
         }
-        map.removeObject(token);
-        map.getCell(cx, cy).addOccupant(token);
-        token.setPosition(new Position(cx, cy));
+        if (!mutateVisibility(() -> {
+            map.removeObject(token);
+            map.getCell(cx, cy).addOccupant(token);
+            token.setPosition(new Position(cx, cy));
+        })) return;
         dirty = true;
         updateReachable(token);
         render();
@@ -851,7 +853,7 @@ public class BattleMapWindow {
         owner.styleDialog(confirm);
         if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
 
-        map.removeObject(token);
+        if (!mutateVisibility(() -> map.removeObject(token))) return;
         initiative.remove(token);
         decorations.selected = null;
         decorations.reachable = null;
@@ -1077,6 +1079,16 @@ public class BattleMapWindow {
                 owner.showMapConflict(draft, error);
             }
             return false;
+        }
+    }
+
+    private boolean mutateVisibility(Runnable mutation) {
+        try {
+            draft.mutateVisibility(mutation);
+            return true;
+        } catch (RuntimeException error) {
+            if (!draftCurrent()) return false;
+            throw error;
         }
     }
 
@@ -3032,7 +3044,7 @@ public class BattleMapWindow {
             return;
         }
         try {
-            map.placeObject(token, x, y);
+            if (!mutateVisibility(() -> map.placeObject(token, x, y))) return;
         } catch (RuntimeException ex) {
             status("Could not place the token: " + ex.getMessage());
             return;
@@ -3272,7 +3284,7 @@ public class BattleMapWindow {
                     + " / DC " + (rabbitRoll.getValue() + 5) + " - rewinds.");
             }
         });
-        history.restore(map, snapshot, initiative, preserved);
+        if (!mutateVisibility(() -> history.restore(map, snapshot, initiative, preserved))) return;
         CombatState restored = TokenSupport.combatOf(actor);
         // Rewinding cannot refund its own activation; a preserved caster has already paid.
         if (!preserved.contains(actor)) {

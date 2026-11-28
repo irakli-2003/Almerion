@@ -144,6 +144,32 @@ exploration, authorize recipients, or make queued/asynchronous results safe.
 Do not treat its sequence as a transport protocol or send these events to
 players without the additional security and ordering work below.
 
+### Current mutation-wiring blocker
+
+No real editor, battle, CLI, undo, or sync mutation currently notifies this
+lifecycle; only explicit calls such as the synthetic fixture below are covered.
+The map editor and battle window each load an independent mutable map. A save
+from one can change blockers or token settings without updating or invalidating
+the other window's copy. Checked saves reject a later stale write, but do not
+revoke a view while that stale window remains open. Calling `refresh` on that
+copy can therefore return no change even when the saved map now hides cells.
+
+Map edits also bypass any common mutation boundary: editor controls directly
+change cell classifications and token settings, battle movement and rewind
+change occupants and positions, and model getters expose mutable grids and
+occupant lists. The repository's save lock does not serialize those in-memory
+mutations, and undo, restore, sync and external processes need their own
+coordination. Hooking only movement or selected editor handlers would leave
+unreported changes and is not a fail-closed event source.
+
+Before real wiring, establish which map instance is authoritative for an active
+scene, including how unsaved editor and battle changes interact, and how
+competing saves, undo, scene replacement and sync invalidate or replace that
+authority. Then route all relevant mutations through a shared serialized
+boundary that atomically refreshes or invalidates every affected view. No
+transport or player access should consume the current lifecycle as a live
+source until that is complete.
+
 For an emulator-only example, the test-source `SyntheticVisibilityFixture`
 generates fixed 4×4 synthetic data using this lifecycle. Its JSON has `initial`
 and `moved` snapshots plus actual initial and movement coordinate deltas. It

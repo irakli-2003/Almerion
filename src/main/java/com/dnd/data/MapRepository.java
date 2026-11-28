@@ -83,6 +83,16 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
         }
     }
 
+    /** Applies a rename to the current map instead of writing an older whole-map copy. */
+    public void rename(String id, String name) {
+        synchronized (OperationHistory.catalogueLock()) {
+            GameMap current = getById(id);
+            if (current == null) throw new MapConflictException();
+            current.setName(name);
+            update(current);
+        }
+    }
+
     /** Refuses to write an edited map if the same stored map differs from its loaded baseline. */
     public JsonNode saveIfUnchanged(GameMap map, JsonNode revision, boolean worldLayout) {
         synchronized (OperationHistory.catalogueLock()) {

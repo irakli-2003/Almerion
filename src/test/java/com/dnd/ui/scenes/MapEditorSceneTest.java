@@ -6,6 +6,7 @@ import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.PlayerToken;
 import com.dnd.model.world.map.CharacterVisibility;
 import com.dnd.ui.UiSession;
+import com.dnd.ui.EntityCategory;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
@@ -393,6 +394,68 @@ public class MapEditorSceneTest {
                 GameMap copy = repos.maps().list().stream().filter(m -> "Draft copy".equals(m.getName())).findFirst().orElseThrow();
                 assertEquals(Boolean.TRUE, copy.getCell(0, 0).getSightBlocking());
                 assertEquals(Boolean.FALSE, repos.maps().getById("map").getCell(1, 0).getSightBlocking());
+            } catch (Throwable t) { failure.set(t); }
+            finally { stage.close(); done.countDown(); }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    @Test public void genericMapFormKeepsDraftWhenSightChangesElsewhere() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        repos.maps().add(new GameMap("map", "Dungeon", 3, 1));
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setDm(true);
+                session.setActiveEntityCategory(EntityCategory.MAP);
+                session.setActiveEntityId("map");
+                Scene scene = new EntityDetailScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                var name = scene.getRoot().lookupAll(".text-field").stream()
+                    .filter(n -> n instanceof javafx.scene.control.TextField t && "Dungeon".equals(t.getText()))
+                    .map(n -> (javafx.scene.control.TextField) n).findFirst().orElseThrow();
+                name.setText("Draft name");
+                GameMap newer = repos.maps().getById("map");
+                newer.getCell(1, 0).setSightBlocking(true);
+                repos.maps().save(newer);
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Save"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertEquals("Draft name", name.getText());
+                assertEquals("Dungeon", repos.maps().getById("map").getName());
+                assertEquals(Boolean.TRUE, repos.maps().getById("map").getCell(1, 0).getSightBlocking());
+                assertTrue(scene.getRoot().lookupAll(".label").stream()
+                    .anyMatch(n -> n instanceof javafx.scene.control.Label l && l.getText().contains("Save failed")));
+                respondNext(stage, ButtonType.CANCEL);
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().contains("Back"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertSame(scene, stage.getScene());
+                Platform.runLater(() -> {
+                    DialogPane pane = new java.util.ArrayList<>(javafx.stage.Window.getWindows()).stream()
+                        .filter(w -> w != stage && w.isShowing())
+                        .map(w -> w.getScene().getRoot()).filter(n -> n instanceof DialogPane)
+                        .map(n -> (DialogPane) n).findFirst().orElseThrow();
+                    ((javafx.scene.control.TextField) pane.lookup(".text-field")).setText("Form recovery");
+                    ((Button) pane.lookupButton(ButtonType.OK)).fire();
+                    dismissNext(stage);
+                });
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Save Copy..."))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertTrue(repos.maps().list().stream().anyMatch(m -> "Form recovery".equals(m.getName())));
+                assertEquals(Boolean.TRUE, repos.maps().getById("map").getCell(1, 0).getSightBlocking());
             } catch (Throwable t) { failure.set(t); }
             finally { stage.close(); done.countDown(); }
         });

@@ -200,13 +200,14 @@ public class EntityCrudService {
         console.println("Maps only support renaming here. To place/move tokens, use Open > map.");
         console.print("Enter new name (blank to keep \"" + map.getName() + "\"): ");
         String newName = console.readLine().trim();
-        if (!newName.isEmpty()) {
-            map.setName(newName);
+        if (newName.isEmpty()) {
+            console.println("Rename cancelled.");
+            return;
         }
         try {
-            repositories.maps().update(map);
-            console.println("Updated Map: " + map.getName());
-        } catch (DataAccessException | IllegalArgumentException e) {
+            repositories.maps().rename(map.getId(), newName);
+            console.println("Updated Map: " + newName);
+        } catch (DataAccessException | IllegalArgumentException | IllegalStateException e) {
             console.println("Failed to update Map: " + e.getMessage());
         }
     }
@@ -329,7 +330,12 @@ public class EntityCrudService {
 
         // Maps get their own interactive session page instead of a flat detail dump.
         if (selected.getEntity() instanceof GameMap) {
-            return new MapSessionPage((GameMap) selected.getEntity(), repositories, caller);
+            var loaded = repositories.maps().loadForEditing(((GameMap) selected.getEntity()).getId());
+            if (loaded == null) {
+                console.println("That map was deleted. Reopen the map list.");
+                return null;
+            }
+            return new MapSessionPage(loaded, repositories, caller);
         }
 
         printEntityDetails(console, selected.getEntity());

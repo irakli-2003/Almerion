@@ -67,7 +67,7 @@ GM-sensitive. The current player session snapshot excludes maps. If a map is
 resized and an override is outside its new bounds, calculation fails until the
 GM clears or fixes it. Legacy tokens without settings remain disabled.
 
-The map editor and battle window compare the complete stored map with the
+The map editor, battle window, generic map form and CLI map pages compare the complete stored map with the
 version opened or last saved. If the same map changed or was deleted, saving
 is refused and the unsaved edits remain in the window. **Save Copy...** saves
 those edits as a separate GM map; it does not merge them into the newer original.
@@ -75,16 +75,27 @@ Review both maps and reapply wanted changes deliberately. A world-map copy does
 not copy the active party marker. Battle windows prevent ordinary closing on a
 failed save; after saving a copy, **Discard & Close** explicitly discards the
 remaining in-memory draft. Editor navigation after a conflict requires explicit
-confirmation to discard it.
+confirmation to discard it. The generic map form also offers a recovery copy
+after applying the form fields. In the GM CLI, `recover` saves a separate copy;
+the player CLI retains a failed action in memory, displays an unsaved warning,
+and requires explicit discard on ordinary exit or navigation. The player should
+tell the GM about the unsaved action; the player CLI cannot merge or recover it
+to a separate map.
 
-The guard coordinates map-repository writes within one running app; it is not
-a cross-process transaction or a merge system. Other code paths that save stale
-map objects without this checked API, external tools, sync and application
-termination are not protected. Do not edit the same campaign in another process
-while a map is open. An unsaved draft is held in memory until a copy is saved;
-force-quitting can lose it. Map copies contain GM-sensitive map data. Future
-live integration must resolve all writers and use authoritative current state;
-saved settings alone are not a safe live publication mechanism.
+World-map mutations and renames reload current data while holding the same
+in-process map lock; stale auto-placement selections are rechecked. Multi-map
+world operations still write more than once, so an I/O failure can leave a
+partially completed operation. Review the map after an error.
+
+The guard is not a cross-process transaction or a merge system. Low-level
+`MapRepository.save` and `update` remain unchecked and must not be used for
+long-lived copies. External tools, sync and application termination are not
+protected; sync is not coordinated by this lock. Do not edit or sync the same
+campaign concurrently while a map is open. An unsaved draft is held in memory
+until a copy is saved; force-quitting can lose it. Map copies contain
+GM-sensitive map data. Future live integration must resolve all writers and
+use authoritative current state; saved settings alone are not a safe live
+publication mechanism.
 
 `CharacterVisibility.calculateConfigured` takes the current map, the actual
 placed `PlayerToken`, and a scene generation ID; it requires configured

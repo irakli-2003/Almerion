@@ -42,6 +42,12 @@ overrides** removes both kinds after confirmation; disabling sight removes the
 range and overrides after confirmation. Neither action takes effect on disk
 until **Save Map**. They never affect the projector or share a map with players.
 
+**Preview calculated sight** darkens cells outside the selected token's
+calculated view in the GM editor, including unsaved edits. The preview clears
+on redraw and reports invalid configuration instead of showing an old result.
+It is a visual aid only: hidden map content remains in the editor and it must
+not be shown or sent to players as a secure view.
+
 Settings are stored with that particular placed token in the GM's map file,
 not on the character sheet: moving the token retains them; removing it and
 placing a new token starts unconfigured. Other tokens and maps are independent.

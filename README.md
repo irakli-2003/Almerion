@@ -874,6 +874,8 @@ Open **Maps** in Worldbuilding and click **View / Edit**.
 - For a placed player token, use **Select/Move**, enable **Character sight**,
   set its range, then use **Character Sight Overrides** to paint reveal or hide
   cells, or return them to automatic sight. Save the map to keep these settings.
+  **Preview calculated sight** darkens cells outside that token's calculated
+  view for the GM; it does not hide data or share a player-safe map.
   Overrides persist until cleared, disabled or the token is removed; review
   them before each scene. They do not yet create a player view.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**

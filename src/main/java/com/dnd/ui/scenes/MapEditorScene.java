@@ -99,6 +99,8 @@ public class MapEditorScene extends BaseScene {
     private Spinner<Integer> characterSightRadius;
     private ChoiceBox<OverrideBrush> overrideBox;
     private Button clearOverrides;
+    private Button previewSight;
+    private Label previewSightStatus;
     private ToggleButton characterSightTool;
     private boolean updatingSightControls;
     private Color drawColor = Color.web("#c9a84c");
@@ -679,6 +681,7 @@ public class MapEditorScene extends BaseScene {
                     && player.getSightSettings() != null) {
                 var settings = player.getSightSettings();
                 player.setSightSettings(new CharacterSightSettings(val, settings.reveal(), settings.hide()));
+                renderCanvas();
             }
         });
         overrideBox = new ChoiceBox<>();
@@ -700,6 +703,10 @@ public class MapEditorScene extends BaseScene {
             }
         });
         clearOverrides.setId("character-sight-clear");
+        previewSight = btn("Preview calculated sight", this::previewCharacterSight);
+        previewSight.setId("character-sight-preview");
+        previewSightStatus = hintLabel("GM-only preview; this is not a player view and does not share the map.");
+        previewSightStatus.setId("character-sight-preview-status");
         Label overrideHint = hintLabel("Select a placed player, enable sight, and set a range (0–64 cells). "
             + "Select Character Sight Overrides and paint Hide (H), Reveal (R), or Automatic to clear. "
             + "Reveal can show unclassified cells; verify every override. Save Map persists these settings. "
@@ -751,7 +758,7 @@ public class MapEditorScene extends BaseScene {
         if (!map.isWorldMap()) {
             box.getChildren().addAll(subLabel("Character sight (GM setup only)"), characterSightLabel,
                 characterSightEnabled, body("Sight range (cells):"), characterSightRadius,
-                characterSightBtn, overrideBox, clearOverrides, overrideHint);
+                characterSightBtn, overrideBox, clearOverrides, previewSight, previewSightStatus, overrideHint);
         }
         return box;
     }
@@ -1618,6 +1625,9 @@ public class MapEditorScene extends BaseScene {
     }
 
     private void renderCanvas() {
+        if (previewSightStatus != null) {
+            previewSightStatus.setText("GM-only preview; this is not a player view and does not share the map.");
+        }
         GraphicsContext gc = canvas.getGraphicsContext2D();
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
 
@@ -1766,8 +1776,32 @@ public class MapEditorScene extends BaseScene {
             characterSightTool.setDisable(settings == null);
             overrideBox.setDisable(settings == null || currentTool != Tool.CHARACTER_SIGHT);
             clearOverrides.setDisable(settings == null || (settings.reveal().isEmpty() && settings.hide().isEmpty()));
+            previewSight.setDisable(settings == null);
         } finally {
             updatingSightControls = false;
+        }
+    }
+
+    private void previewCharacterSight() {
+        renderCanvas();
+        if (!(selectedToken instanceof PlayerToken player) || player.getSightSettings() == null) return;
+        try {
+            var view = CharacterVisibility.calculateConfigured("editor-preview", map, player);
+            GraphicsContext gc = canvas.getGraphicsContext2D();
+            gc.save();
+            gc.setFill(Color.web("#000000bb"));
+            for (int y = 0; y < map.getHeight(); y++) {
+                for (int x = 0; x < map.getWidth(); x++) {
+                    if (!view.visible().contains(new CharacterVisibility.Cell(x, y))) {
+                        gc.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                    }
+                }
+            }
+            gc.restore();
+            previewSightStatus.setText("Dark cells are outside calculated sight. GM-only preview; not a player view. "
+                + "The preview clears when the map is redrawn.");
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            previewSightStatus.setText("Cannot preview sight: " + error.getMessage());
         }
     }
 

@@ -119,7 +119,7 @@ public final class LiveMapDrafts {
         private final Map<Object, Runnable> visibilityInvalidators = new IdentityHashMap<>();
         private final Object visibilityLock = new Object();
         private final CharacterVisibilityLifecycle visibility = new CharacterVisibilityLifecycle(visibilityLock);
-        private final Runnable removeMapMutationGuard;
+        private final GameMap.MutationGuard mapMutationGuard;
         private boolean visibilityActive;
         private boolean visibilityOperation;
         private boolean visibilityMutation;
@@ -133,7 +133,7 @@ public final class LiveMapDrafts {
             this.map = map;
             baseline = JsonMappers.create().valueToTree(map);
             expected = revision;
-            removeMapMutationGuard = map.guardVisibilityMutations(this::requireMapMutation);
+            mapMutationGuard = map.guardVisibilityMutations(this::requireMapMutation);
         }
 
         public GameMap map() { return map; }
@@ -197,10 +197,15 @@ public final class LiveMapDrafts {
                 requireCurrent();
                 synchronized (visibilityLock) {
                     visibilityMutation = true;
+                    mapMutationGuard.begin();
                     try {
                         Objects.requireNonNull(mutation).run();
                     } finally {
-                        visibilityMutation = false;
+                        try {
+                            mapMutationGuard.end();
+                        } finally {
+                            visibilityMutation = false;
+                        }
                     }
                 }
             } finally {
@@ -355,7 +360,7 @@ public final class LiveMapDrafts {
                         if (maps != null && maps.get(map.getId()) == this) {
                             maps.remove(map.getId());
                             if (maps.isEmpty()) DRAFTS.remove(root);
-                            removeMapMutationGuard.run();
+                            mapMutationGuard.release();
                         }
                     }
                 }

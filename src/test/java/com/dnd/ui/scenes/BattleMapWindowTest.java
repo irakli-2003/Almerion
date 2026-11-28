@@ -40,7 +40,7 @@ public class BattleMapWindowTest {
             Stage primary = session.primaryStage();
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 4);
             session.setActiveMapId(map.getId());
             Scene scene = new MapEditorScene(session).build();
             primary.setScene(scene);
@@ -68,7 +68,7 @@ public class BattleMapWindowTest {
             UiSession session = (UiSession) field(battle, "uiSession");
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 2);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             var oldGrid = map.getGrid();
             var invalidated = new java.util.concurrent.atomic.AtomicInteger();
@@ -93,7 +93,7 @@ public class BattleMapWindowTest {
         runBattle((battle, map, stage) -> {
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 2);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             Object owner = new Object();
             var invalidated = new java.util.concurrent.atomic.AtomicInteger();
@@ -126,7 +126,7 @@ public class BattleMapWindowTest {
             UiSession session = (UiSession) field(battle, "uiSession");
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 4);
             session.setActiveMapId(map.getId());
             Scene scene = new MapEditorScene(session).build();
             session.primaryStage().setScene(scene);
@@ -144,6 +144,14 @@ public class BattleMapWindowTest {
             assertFalse(status.getText().contains("Dark cells"));
             ((Button) scene.lookup("#character-sight-preview")).fire();
             assertTrue(status.getText().contains("Dark cells"));
+            assertThrows(IllegalStateException.class, () -> player.setSightSettings(null));
+            assertNotNull(player.getSightSettings());
+            assertFalse(status.getText().contains("Dark cells"));
+            ((Button) scene.lookup("#character-sight-preview")).fire();
+            assertThrows(IllegalStateException.class, () -> player.getPosition().setX(1));
+            assertEquals(2, player.getPosition().getX());
+            assertFalse(status.getText().contains("Dark cells"));
+            ((Button) scene.lookup("#character-sight-preview")).fire();
             assertThrows(IllegalStateException.class, () -> map.moveObject(player, 1, 2));
             assertEquals(2, player.getPosition().getX());
             assertTrue(map.getCell(2, 2).getOccupants().contains(player));
@@ -172,7 +180,7 @@ public class BattleMapWindowTest {
         runBattle((battle, map, stage) -> {
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 4);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             Object owner = new Object();
             var invalidations = new java.util.concurrent.atomic.AtomicInteger();
@@ -261,7 +269,7 @@ public class BattleMapWindowTest {
             Stage primary = session.primaryStage();
             classifyGrid(battle, map);
             PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            player.setSightSettings(new CharacterSightSettings(4, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, player, 4);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             session.setActiveMapId(map.getId());
             Scene scene = new MapEditorScene(session).build();
@@ -309,6 +317,12 @@ public class BattleMapWindowTest {
         draft.mutateVisibility(() -> {
             for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
         });
+    }
+
+    private static void configureSight(BattleMapWindow battle, PlayerToken player, int radius) throws Exception {
+        var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+        draft.mutateVisibility(() -> player.setSightSettings(
+            new CharacterSightSettings(radius, java.util.Set.of(), java.util.Set.of())));
     }
 
     @Test public void editorAddedPlayerUsesLatestSheetBeforeBattleSave() throws Exception {
@@ -708,7 +722,7 @@ public class BattleMapWindowTest {
             history.record(map, rabbit, 2);
             ((com.dnd.model.combat.InitiativeTracker) field(battle, "initiative")).restore(rabbit, 2);
             classifyGrid(battle, map);
-            ((PlayerToken) first).setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            configureSight(battle, (PlayerToken) first, 2);
             var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
             Object visibilityOwner = new Object();
             var invalidations = new java.util.concurrent.atomic.AtomicInteger();
@@ -746,6 +760,8 @@ public class BattleMapWindowTest {
             assertEquals(18, TokenSupport.combatOf(rabbit).getCurrentMana());
             assertEquals(13, TokenSupport.combatOf(first).getCurrentHitPoints());
             assertEquals(20, TokenSupport.combatOf(second).getCurrentHitPoints());
+            assertThrows(IllegalStateException.class, () -> ((PlayerToken) second).setSightSettings(null));
+            assertThrows(IllegalStateException.class, () -> second.getPosition().setX(0));
             assertEquals(3, TokenSupport.combatOf(rabbit).cooldownFor("pocket_watch_rewind"));
             assertEquals(0, TokenSupport.combatOf(rabbit).cooldownFor("another-ability"));
         });

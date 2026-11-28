@@ -37,9 +37,14 @@ public class GameMap implements Printable {
     private InitiativePosition initiativePosition;
     @JsonIgnore
     private transient volatile VisibilityGuard visibilityMutationGuard;
+    @JsonIgnore
+    private transient List<List<GridCell>> guardedGrid;
 
     static final class VisibilityGuard {
         private volatile Runnable check;
+        private final Map<PlayerToken, Integer> players = new IdentityHashMap<>();
+        private final Map<Position, Integer> positions = new IdentityHashMap<>();
+        private boolean mutating;
 
         VisibilityGuard(Runnable check) { this.check = check; }
         boolean active() { return check != null; }
@@ -48,6 +53,80 @@ public class GameMap implements Printable {
             if (current != null) current.run();
         }
         void release() { check = null; }
+
+        synchronized void beginMutation() { mutating = true; }
+
+        synchronized void endMutation() {
+            mutating = false;
+            var iterator = players.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (entry.getValue() == 0) {
+                    PlayerToken player = entry.getKey();
+                    iterator.remove();
+                    player.detachVisibilityGuard(this);
+                }
+            }
+            var positionIterator = positions.entrySet().iterator();
+            while (positionIterator.hasNext()) {
+                var entry = positionIterator.next();
+                if (entry.getValue() == 0) {
+                    Position position = entry.getKey();
+                    positionIterator.remove();
+                    position.detachVisibilityGuard(this);
+                }
+            }
+        }
+
+        synchronized void attachOccupant(MapObject occupant) {
+            if (!(occupant instanceof PlayerToken player)) return;
+            Integer count = players.get(player);
+            if (count == null) {
+                player.attachVisibilityGuard(this);
+                players.put(player, 1);
+            } else players.put(player, count + 1);
+        }
+
+        synchronized void detachOccupant(MapObject occupant) {
+            if (!(occupant instanceof PlayerToken player)) return;
+            Integer count = players.get(player);
+            if (count == null || count <= 0) throw new IllegalStateException("Player token ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) players.put(player, 0);
+                else {
+                    players.remove(player);
+                    player.detachVisibilityGuard(this);
+                }
+            } else players.put(player, count - 1);
+        }
+
+        synchronized void attachPosition(Position position) {
+            if (position == null) return;
+            Integer count = positions.get(position);
+            if (count == null) {
+                position.attachVisibilityGuard(this);
+                positions.put(position, 1);
+            } else positions.put(position, count + 1);
+        }
+
+        synchronized void detachPosition(Position position) {
+            if (position == null) return;
+            Integer count = positions.get(position);
+            if (count == null || count <= 0) throw new IllegalStateException("Position ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) positions.put(position, 0);
+                else {
+                    positions.remove(position);
+                    position.detachVisibilityGuard(this);
+                }
+            } else positions.put(position, count - 1);
+        }
+
+        synchronized void replacePosition(Position previous, Position next) {
+            if (previous == next) return;
+            attachPosition(next);
+            detachPosition(previous);
+        }
     }
 
     public record InitiativePosition(String actorId, int round) { }
@@ -130,6 +209,8 @@ public class GameMap implements Printable {
     }
 
     public List<List<GridCell>> getGrid() {
+        VisibilityGuard guard = visibilityMutationGuard;
+        if (guard != null && guard.active()) return guardedGrid;
         return grid;
     }
 
@@ -142,20 +223,34 @@ public class GameMap implements Printable {
      * Installs a live draft's guard and returns its exclusive removal handle.
      * Ordinary repository-loaded maps have no guard.
      */
-    public synchronized Runnable guardVisibilityMutations(Runnable guard) {
+    public interface MutationGuard {
+        void begin();
+        void end();
+        void release();
+    }
+
+    public synchronized MutationGuard guardVisibilityMutations(Runnable guard) {
         Objects.requireNonNull(guard);
         if (visibilityMutationGuard != null) throw new IllegalStateException("Map mutations are already guarded.");
         VisibilityGuard installed = new VisibilityGuard(guard);
-        attachCells(grid, installed);
+        List<List<GridCell>> ownedGrid = copyGrid(grid);
+        attachCells(ownedGrid, installed);
+        grid = ownedGrid;
+        guardedGrid = guardedGrid(ownedGrid, installed);
         visibilityMutationGuard = installed;
-        return () -> {
-            synchronized (this) {
-                if (visibilityMutationGuard == installed) {
-                    installed.release();
-                    visibilityMutationGuard = null;
-                    for (List<GridCell> row : grid)
-                        if (row != null) for (GridCell cell : row)
-                            if (cell != null) cell.detachVisibilityGuard(installed);
+        return new MutationGuard() {
+            @Override public void begin() { installed.beginMutation(); }
+            @Override public void end() { installed.endMutation(); }
+            @Override public void release() {
+                synchronized (GameMap.this) {
+                    if (visibilityMutationGuard == installed) {
+                        installed.release();
+                        visibilityMutationGuard = null;
+                        guardedGrid = null;
+                        for (List<GridCell> row : grid)
+                            if (row != null) for (GridCell cell : row)
+                                if (cell != null) cell.detachVisibilityGuard(installed);
+                    }
                 }
             }
         };
@@ -174,14 +269,30 @@ public class GameMap implements Printable {
         return result;
     }
 
+    private static List<List<GridCell>> copyGrid(List<List<GridCell>> rows) {
+        List<List<GridCell>> copy = new ArrayList<>(rows.size());
+        for (List<GridCell> row : rows) copy.add(row == null ? null : new ArrayList<>(row));
+        return copy;
+    }
+
+    private static List<List<GridCell>> guardedGrid(List<List<GridCell>> rows, VisibilityGuard guard) {
+        List<List<GridCell>> views = new ArrayList<>(rows.size());
+        for (List<GridCell> row : rows) views.add(row == null ? null : new VisibilityListView<>(row, guard));
+        return new VisibilityListView<>(views, guard);
+    }
+
     private static void attachCells(List<List<GridCell>> rows, VisibilityGuard guard) {
-        List<GridCell> attached = new ArrayList<>();
+        record Attached(GridCell cell, List<MapObject> previous) { }
+        List<Attached> attached = new ArrayList<>();
         try {
             for (List<GridCell> row : rows)
                 if (row != null) for (GridCell cell : row)
-                    if (cell != null && cell.attachVisibilityGuard(guard)) attached.add(cell);
+                    if (cell != null) {
+                        List<MapObject> previous = cell.rawOccupants();
+                        if (cell.attachVisibilityGuard(guard)) attached.add(new Attached(cell, previous));
+                    }
         } catch (RuntimeException | Error failure) {
-            for (GridCell cell : attached) cell.detachVisibilityGuard(guard);
+            for (Attached cell : attached) cell.cell().rollbackVisibilityGuard(guard, cell.previous());
             throw failure;
         }
     }
@@ -189,11 +300,13 @@ public class GameMap implements Printable {
     private void replaceGrid(List<List<GridCell>> replacement) {
         VisibilityGuard guard = visibilityMutationGuard;
         if (guard != null) {
+            replacement = copyGrid(replacement);
             Map<GridCell, Boolean> next = cells(replacement);
             attachCells(replacement, guard);
             for (List<GridCell> row : grid)
                 if (row != null) for (GridCell cell : row)
                     if (cell != null && !next.containsKey(cell)) cell.detachVisibilityGuard(guard);
+            guardedGrid = guardedGrid(replacement, guard);
         }
         grid = replacement;
     }

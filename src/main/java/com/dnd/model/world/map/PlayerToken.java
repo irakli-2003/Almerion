@@ -21,8 +21,10 @@ public class PlayerToken implements MapActor {
     private CombatState combat;
     private CharacterSightSettings sightSettings;
     private String instanceId = java.util.UUID.randomUUID().toString();
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient volatile GameMap.VisibilityGuard visibilityGuard;
     @Override public String getInstanceId() { return instanceId; }
-    @Override public void setInstanceId(String value) { instanceId = value; }
+    @Override public void setInstanceId(String value) { requireVisibilityMutation(); instanceId = value; }
 
     public PlayerToken() {
     }
@@ -50,7 +52,12 @@ public class PlayerToken implements MapActor {
     }
 
     @Override public Position getPosition()               { return position; }
-    @Override public void setPosition(Position position) { this.position = position; }
+    @Override public void setPosition(Position position) {
+        requireVisibilityMutation();
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        if (guard != null && guard.active()) guard.replacePosition(this.position, position);
+        this.position = position;
+    }
     @Override public List<MapItemToken> getInventory()   { return inventory; }
     public void setInventory(List<MapItemToken> inventory) {
         this.inventory = inventory != null ? inventory : new ArrayList<>();
@@ -66,7 +73,29 @@ public class PlayerToken implements MapActor {
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public CharacterSightSettings getSightSettings() { return sightSettings; }
-    public void setSightSettings(CharacterSightSettings sightSettings) { this.sightSettings = sightSettings; }
+    public void setSightSettings(CharacterSightSettings sightSettings) {
+        requireVisibilityMutation();
+        this.sightSettings = sightSettings;
+    }
+
+    synchronized void attachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard != null && visibilityGuard != guard && visibilityGuard.active())
+            throw new IllegalStateException("A player token already belongs to another live map draft.");
+        guard.attachPosition(position);
+        visibilityGuard = guard;
+    }
+
+    synchronized void detachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard == guard) {
+            guard.detachPosition(position);
+            visibilityGuard = null;
+        }
+    }
+
+    private void requireVisibilityMutation() {
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        if (guard != null) guard.requireMutation();
+    }
 
     // ── MapObject / Printable ───────────────────────────────────────────────
 

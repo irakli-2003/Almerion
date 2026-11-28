@@ -211,6 +211,128 @@ public class LiveMapDraftsTest {
         }
     }
 
+    @Test public void playerAndCollectionOwnershipFollowsLiveMembership() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        var initial = new GameMap("first", "First", 2, 1);
+        initial.placeObject(new com.dnd.model.world.map.PlayerToken(), 0, 0);
+        var other = new GameMap("second", "Second", 1, 1);
+        other.placeObject(new com.dnd.model.world.map.PlayerToken(), 0, 0);
+        repos.maps().add(initial);
+        repos.maps().add(other);
+        var draft = LiveMapDrafts.acquire(repos, "first");
+        var foreignDraft = LiveMapDrafts.acquire(repos, "second");
+        var map = draft.map();
+        var player = (com.dnd.model.world.map.PlayerToken) map.getCell(0, 0).getOccupants().getFirst();
+        var foreign = (com.dnd.model.world.map.PlayerToken) foreignDraft.map().getCell(0, 0).getOccupants().getFirst();
+        try {
+            onFx(() -> {
+                var cell = map.getCell(0, 0);
+                assertThrows(IllegalStateException.class, () -> player.setInstanceId("different"));
+                assertThrows(IllegalStateException.class, () -> player.setPosition(new com.dnd.model.world.map.Position(1, 0)));
+                assertThrows(IllegalStateException.class, () -> player.getPosition().setX(1));
+                assertThrows(IllegalStateException.class, () -> map.getGrid().clear());
+                assertThrows(IllegalStateException.class, () -> map.getGrid().get(0).set(0, new com.dnd.model.world.map.GridCell()));
+                assertThrows(IllegalStateException.class, () -> cell.getOccupants().clear());
+                assertThrows(UnsupportedOperationException.class, () -> draft.mutateVisibility(
+                    () -> cell.getOccupants().add(new com.dnd.model.world.map.PlayerToken())));
+                assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> cell.addOccupant(foreign)));
+                assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(
+                    () -> player.setPosition(foreign.getPosition())));
+                assertEquals(1, cell.getOccupants().size());
+
+                draft.mutateVisibility(() -> cell.setOccupants(java.util.List.of(player, player)));
+                draft.mutateVisibility(() -> cell.removeOccupant(player));
+                assertThrows(IllegalStateException.class, () -> player.setSightSettings(null));
+                draft.mutateVisibility(() -> cell.removeOccupant(player));
+                player.setSightSettings(null);
+                draft.mutateVisibility(() -> cell.addOccupant(player));
+                assertThrows(IllegalStateException.class, () -> player.getPosition().setY(0));
+                var alias = new com.dnd.model.world.map.PlayerToken();
+                var sharedPosition = player.getPosition();
+                draft.mutateVisibility(() -> {
+                    alias.setPosition(sharedPosition);
+                    cell.addOccupant(alias);
+                });
+                draft.mutateVisibility(() -> cell.removeOccupant(player));
+                assertThrows(IllegalStateException.class, () -> sharedPosition.setX(1));
+                draft.mutateVisibility(() -> cell.removeOccupant(alias));
+                sharedPosition.setX(0);
+                draft.mutateVisibility(() -> cell.addOccupant(player));
+            });
+        } finally {
+            draft.release();
+            foreignDraft.release();
+        }
+    }
+
+    @Test public void attachedCollectionsDoNotRetainMutableInputAliases() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        repos.maps().add(new GameMap("map", "Map", 1, 1));
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        var map = draft.map();
+        var cell = new com.dnd.model.world.map.GridCell();
+        var occupants = new java.util.ArrayList<com.dnd.model.world.map.MapObject>();
+        cell.setOccupants(occupants);
+        var row = new java.util.ArrayList<com.dnd.model.world.map.GridCell>();
+        row.add(cell);
+        var rows = new java.util.ArrayList<java.util.List<com.dnd.model.world.map.GridCell>>();
+        rows.add(row);
+        try {
+            onFx(() -> draft.mutateVisibility(() -> map.setGrid(rows)));
+            row.clear();
+            rows.clear();
+            occupants.add(new com.dnd.model.world.map.PlayerToken());
+            assertSame(cell, map.getCell(0, 0));
+            assertTrue(cell.getOccupants().isEmpty());
+            onFx(() -> draft.mutateVisibility(() -> cell.setOccupants(occupants)));
+            occupants.clear();
+            assertEquals(1, cell.getOccupants().size());
+        } finally {
+            draft.save();
+            draft.release();
+        }
+    }
+
+    @Test public void temporarilyRemovedPlayerStaysGuardedUntilMutationFinishes() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        var initial = new GameMap("map", "Map", 2, 1);
+        initial.placeObject(new com.dnd.model.world.map.PlayerToken(), 0, 0);
+        repos.maps().add(initial);
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        var map = draft.map();
+        var player = (com.dnd.model.world.map.PlayerToken) map.getCell(0, 0).getOccupants().getFirst();
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread worker = new Thread(() -> {
+            try {
+                player.setSightSettings(null);
+                failure.set(new AssertionError("Off-thread mutation was not rejected"));
+            } catch (IllegalStateException expected) {
+                // The token is still owned while the move is in progress.
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        });
+        try {
+            onFx(() -> draft.mutateVisibility(() -> {
+                map.removeObject(player);
+                worker.start();
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (worker.isAlive() && worker.getState() != Thread.State.BLOCKED
+                        && System.nanoTime() < deadline) Thread.yield();
+                assertEquals(Thread.State.BLOCKED, worker.getState());
+                map.getCell(1, 0).addOccupant(player);
+                player.setPosition(new com.dnd.model.world.map.Position(1, 0));
+            }));
+            worker.join(5000);
+            assertFalse(worker.isAlive());
+            if (failure.get() != null) throw new AssertionError(failure.get());
+            assertEquals(1, player.getPosition().getX());
+        } finally {
+            draft.save();
+            draft.release();
+        }
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);

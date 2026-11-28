@@ -320,9 +320,15 @@ mutation.
 Cells in the attached grid also guard sight classification and their occupant
 setter/add/remove methods. Guarded grid replacement and repair attach new cells
 and detach removed cells; a cell already owned by another live draft is rejected
-before replacement. Cells from independent maps are not guarded. Direct edits
-to the exposed row or occupant lists can bypass ownership tracking, however;
-a cell inserted through a raw list is not automatically guarded.
+before replacement. Player occupants and their positions are guarded while
+attached, including identity and sight settings; duplicate references are
+counted. Objects removed during a mutation remain guarded until it ends, so
+movement and rewind cannot expose a temporarily unguarded token. Draft grid,
+row and occupant list views reject direct edits, even inside the boundary;
+use the guarded map/cell APIs instead. Inputs are copied when attached so an
+old list reference cannot change the draft. Independently loaded maps retain
+their ordinary mutable model behavior unless they alias an owned cell, player
+or position; an object cannot be owned by two live drafts.
 
 The current visibility calculation reads grid dimensions, sight classifications,
 player identity, position and occupants, and sight settings. The UI's known
@@ -330,13 +336,12 @@ writes to these fields use the boundary, including `TurnHistory.restore`;
 separate repository-loaded map forms and CLI pages do not share the draft and
 their persistent writes are guarded. Passability, terrain, artwork, map links,
 initiative and sheet/combat synchronization also mutate draft state but do not
-currently change this coordinate calculation. Mutable grid/row and occupant
-lists, other `GridCell` setters, token setters and mutable `Position` objects can still
-bypass the boundary, as can other `GameMap` state. Complete enforcement needs
-ownership-aware encapsulation of the entire mutable object graph and its
-lifecycle; guarding these map methods is not a substitute. Future writers and
-other editor/battle paths are not comprehensively wired or audited for player
-projections. History undo and campaign restore are blocked while a
+currently change this coordinate calculation. Other `GridCell` setters,
+non-player tokens and positions, other `GameMap` state, and mutable nested
+objects can still bypass the boundary. An unowned player or position is not
+guarded until inserted. Ownership here is not a complete player-map mutation
+feed; future writers and other editor/battle paths are not comprehensively wired
+or audited for player projections. History undo and campaign restore are blocked while a
 draft is open or retained rather than applied through it.
 Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
 events, expose them to players, or enable map publication. External writers can

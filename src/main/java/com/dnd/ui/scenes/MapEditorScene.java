@@ -1259,7 +1259,10 @@ public class MapEditorScene extends BaseScene {
             sightStrokeActive = false;
             switch (currentTool) {
                 case PEN -> {
-                    if (penPoints.size() > 1) { commitDrawing(Drawing.Type.FREEHAND, new ArrayList<>(penPoints)); refreshObjectsTree(); }
+                    if (penPoints.size() > 1) {
+                        if (!commitDrawing(Drawing.Type.FREEHAND, new ArrayList<>(penPoints))) return;
+                        refreshObjectsTree();
+                    }
                     penPoints.clear();
                     renderCanvas();
                 }
@@ -1531,11 +1534,11 @@ public class MapEditorScene extends BaseScene {
 
     private void commitShapeIfDrawing(Drawing.Type type) {
         if (!shapeDrawing) return;
-        shapeDrawing = false;
-        commitDrawing(type, List.of(new double[]{shapeStartX, shapeStartY}, new double[]{shapeCurX, shapeCurY}));
+        if (commitDrawing(type, List.of(new double[]{shapeStartX, shapeStartY}, new double[]{shapeCurX, shapeCurY})))
+            shapeDrawing = false;
     }
 
-    private void commitDrawing(Drawing.Type type, List<double[]> pixelPoints) {
+    private boolean commitDrawing(Drawing.Type type, List<double[]> pixelPoints) {
         List<Double> gridPoints = new ArrayList<>();
         for (double[] p : pixelPoints) {
             gridPoints.add(p[0] / CELL_SIZE);
@@ -1545,7 +1548,7 @@ public class MapEditorScene extends BaseScene {
             type, toHex(sanitizeColor(drawColor)), drawLineWidth, drawFilled, gridPoints);
         d.setZOrder(nextZOrder());
         d.setOpacity(drawOpacity);
-        map.getDrawings().add(d);
+        return mutateVisibility(() -> map.getDrawings().add(d));
     }
 
     private String toHex(Color c) {
@@ -1571,8 +1574,11 @@ public class MapEditorScene extends BaseScene {
             double pad = 6;
             if (mx >= minX - pad && mx <= maxX + pad && my >= minY - pad && my <= maxY + pad) {
                 String key = "drawing:" + d.getId();
-                list.remove(i);
-                stripKeyFromAllGroups(key);
+                int index = i;
+                if (!mutateVisibility(() -> {
+                    list.remove(index);
+                    stripKeyFromAllGroups(key);
+                })) return;
                 if (key.equals(selectedKey)) selectedKey = null;
                 refreshObjectsTree();
                 renderCanvas();

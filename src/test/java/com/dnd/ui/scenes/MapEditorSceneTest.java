@@ -153,6 +153,15 @@ public class MapEditorSceneTest {
                     144, 144, 144, 144, MouseButton.PRIMARY, 1, false, false, false, false,
                     true, false, false, false, false, true, null));
                 editorCanvas.getOnMouseReleased().handle(mouse(MouseEvent.MOUSE_RELEASED, 144, 144));
+                ((javafx.scene.control.TreeView<?>) scene.lookup(".tree-view")).getSelectionModel().select(0);
+                scene.getRoot().lookupAll(".toggle-button").stream()
+                    .filter(n -> n instanceof ToggleButton b && b.getText().equals("Select/Move"))
+                    .map(n -> (ToggleButton) n).findFirst().orElseThrow().fire();
+                editorCanvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 96, 96));
+                editorCanvas.getOnMouseDragged().handle(new MouseEvent(MouseEvent.MOUSE_DRAGGED,
+                    144, 96, 144, 96, MouseButton.PRIMARY, 1, false, false, false, false,
+                    true, false, false, false, false, true, null));
+                editorCanvas.getOnMouseReleased().handle(mouse(MouseEvent.MOUSE_RELEASED, 144, 96));
                 assertTrue(repos.maps().getById("arena").getDrawings().isEmpty());
                 BaseScene owner = new BaseScene(session) {
                     @Override public Scene build() { throw new UnsupportedOperationException(); }
@@ -167,6 +176,7 @@ public class MapEditorSceneTest {
                 GameMap shared = (GameMap) mapField.get(battle);
                 assertEquals(1, shared.getDrawings().size());
                 assertTrue(shared.getDrawings().getFirst().isFilled());
+                assertEquals(2.0, shared.getDrawings().getFirst().getPoints().getFirst(), .001);
                 battleStage.close();
                 assertEquals(1, repos.maps().getById("arena").getDrawings().size());
                 primary.setScene(new Scene(new VBox()));

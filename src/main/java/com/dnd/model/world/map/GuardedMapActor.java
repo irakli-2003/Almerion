@@ -63,7 +63,7 @@ public abstract class GuardedMapActor extends GuardedMapObject implements MapAct
         }
     }
 
-    private static final class InventoryView extends AbstractList<MapItemToken> implements RandomAccess {
+    private final class InventoryView extends AbstractList<MapItemToken> implements RandomAccess {
         private final List<MapItemToken> items;
         private final GameMap.VisibilityGuard guard;
 
@@ -74,9 +74,14 @@ public abstract class GuardedMapActor extends GuardedMapObject implements MapAct
 
         @Override public MapItemToken get(int index) { return items.get(index); }
         @Override public int size() { return items.size(); }
+        private void requireCurrent() {
+            guard.requireMutation();
+            if (guard.active() && GuardedMapActor.this.inventory != items)
+                throw new IllegalStateException("Inventory view has been replaced.");
+        }
 
         @Override public void add(int index, MapItemToken item) {
-            guard.requireMutation();
+            requireCurrent();
             if (guard.active()) guard.attachOccupant(item);
             try {
                 items.add(index, item);
@@ -88,7 +93,7 @@ public abstract class GuardedMapActor extends GuardedMapObject implements MapAct
         }
 
         @Override public MapItemToken set(int index, MapItemToken item) {
-            guard.requireMutation();
+            requireCurrent();
             MapItemToken previous = items.get(index);
             if (guard.active()) guard.attachOccupant(item);
             items.set(index, item);
@@ -97,7 +102,7 @@ public abstract class GuardedMapActor extends GuardedMapObject implements MapAct
         }
 
         @Override public MapItemToken remove(int index) {
-            guard.requireMutation();
+            requireCurrent();
             MapItemToken previous = items.remove(index);
             modCount++;
             if (guard.active()) guard.detachOccupant(previous);

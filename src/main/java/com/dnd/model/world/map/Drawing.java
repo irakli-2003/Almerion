@@ -1,5 +1,8 @@
 package com.dnd.model.world.map;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +34,12 @@ public class Drawing {
      * effect - which only works if they can be faded.
      */
     private double opacity = 1.0;
+    @JsonIgnore
+    private transient volatile GameMap.VisibilityGuard visibilityGuard;
+    @JsonIgnore
+    private transient List<Double> guardedPoints;
+    @JsonIgnore
+    private transient List<Double> priorPoints;
 
     public Drawing() {
     }
@@ -45,28 +54,93 @@ public class Drawing {
     }
 
     public String getId() { return id; }
-    public void setId(String id) { this.id = id; }
+    public void setId(String id) { requireMutation(); this.id = id; }
 
     public Type getType() { return type; }
-    public void setType(Type type) { this.type = type; }
+    public void setType(Type type) { requireMutation(); this.type = type; }
 
     public String getColor() { return color; }
-    public void setColor(String color) { this.color = color; }
+    public void setColor(String color) { requireMutation(); this.color = color; }
 
     public double getLineWidth() { return lineWidth; }
-    public void setLineWidth(double lineWidth) { this.lineWidth = lineWidth; }
+    public void setLineWidth(double lineWidth) { requireMutation(); this.lineWidth = lineWidth; }
 
     public boolean isFilled() { return filled; }
-    public void setFilled(boolean filled) { this.filled = filled; }
+    public void setFilled(boolean filled) { requireMutation(); this.filled = filled; }
 
-    public List<Double> getPoints() { return points; }
-    public void setPoints(List<Double> points) { this.points = points != null ? points : new ArrayList<>(); }
+    public List<Double> getPoints() {
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        return guard != null && guard.active() ? guardedPoints : points;
+    }
+    public void setPoints(List<Double> points) {
+        requireMutation();
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        this.points = points == null ? new ArrayList<>()
+            : guard != null && guard.active() ? new ArrayList<>(points) : points;
+        if (guard != null && guard.active()) guardedPoints = new PointsView(this.points, guard);
+    }
 
     public int getZOrder() { return zOrder; }
-    public void setZOrder(int zOrder) { this.zOrder = zOrder; }
+    public void setZOrder(int zOrder) { requireMutation(); this.zOrder = zOrder; }
 
     public double getOpacity() { return opacity; }
 
     /** Clamped to 0..1 so a bad value in hand-edited JSON cannot make a drawing undrawable. */
-    public void setOpacity(double opacity) { this.opacity = Math.max(0, Math.min(1, opacity)); }
+    public void setOpacity(double opacity) { requireMutation(); this.opacity = Math.max(0, Math.min(1, opacity)); }
+
+    synchronized void attachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard != null && visibilityGuard != guard && visibilityGuard.active())
+            throw new IllegalStateException("A drawing already belongs to another live map draft.");
+        priorPoints = points;
+        points = new ArrayList<>(points);
+        guardedPoints = new PointsView(points, guard);
+        visibilityGuard = guard;
+    }
+
+    synchronized void detachVisibilityGuard(GameMap.VisibilityGuard guard, boolean rollback) {
+        if (visibilityGuard == guard) {
+            if (rollback && priorPoints != null) points = priorPoints;
+            priorPoints = null;
+            guardedPoints = null;
+            visibilityGuard = null;
+        }
+    }
+
+    void commitAttachment() { priorPoints = null; }
+
+    private void requireMutation() {
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        if (guard != null) guard.requireMutation();
+    }
+
+    private final class PointsView extends AbstractList<Double> {
+        private final List<Double> points;
+        private final GameMap.VisibilityGuard guard;
+        PointsView(List<Double> points, GameMap.VisibilityGuard guard) {
+            this.points = points;
+            this.guard = guard;
+        }
+        @Override public Double get(int index) { return points.get(index); }
+        @Override public int size() { return points.size(); }
+        private void requireCurrent() {
+            guard.requireMutation();
+            if (guard.active() && Drawing.this.points != points)
+                throw new IllegalStateException("Drawing points view has been replaced.");
+        }
+        @Override public Double set(int index, Double point) {
+            requireCurrent();
+            return points.set(index, point);
+        }
+        @Override public void add(int index, Double point) {
+            requireCurrent();
+            points.add(index, point);
+            modCount++;
+        }
+        @Override public Double remove(int index) {
+            requireCurrent();
+            Double removed = points.remove(index);
+            modCount++;
+            return removed;
+        }
+    }
 }

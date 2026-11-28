@@ -43,12 +43,16 @@ public class GameMap implements Printable {
     private transient List<List<GridCell>> guardedGrid;
     @JsonIgnore
     private transient List<MapLayer> guardedLayers;
+    @JsonIgnore
+    private transient List<Drawing> guardedDrawings;
 
     static final class VisibilityGuard {
         private volatile Runnable check;
         private final Map<GuardedMapObject, Integer> objects = new IdentityHashMap<>();
         private final Map<Position, Integer> positions = new IdentityHashMap<>();
         private final Map<MapLayer, Integer> layers = new IdentityHashMap<>();
+        private final Map<Drawing, Integer> drawings = new IdentityHashMap<>();
+        private final Map<Drawing, Boolean> drawingRollbacks = new IdentityHashMap<>();
         private final Map<GuardedMapObject, Boolean> rollbacks = new IdentityHashMap<>();
         private boolean mutating;
 
@@ -74,6 +78,15 @@ public class GameMap implements Printable {
                 }
             }
             commitAttachments();
+            var drawingIterator = drawings.entrySet().iterator();
+            while (drawingIterator.hasNext()) {
+                var entry = drawingIterator.next();
+                Drawing drawing = entry.getKey();
+                if (entry.getValue() == 0) {
+                    drawingIterator.remove();
+                    drawing.detachVisibilityGuard(this, drawingRollbacks.remove(drawing) != null);
+                } else drawing.commitAttachment();
+            }
             var layerIterator = layers.entrySet().iterator();
             while (layerIterator.hasNext()) {
                 var entry = layerIterator.next();
@@ -159,6 +172,38 @@ public class GameMap implements Printable {
                     layer.detachVisibilityGuard(this);
                 }
             } else layers.put(layer, count - 1);
+        }
+
+        synchronized void attachDrawing(Drawing drawing) {
+            if (drawing == null) return;
+            Integer count = drawings.get(drawing);
+            if (count == null) {
+                drawing.attachVisibilityGuard(this);
+                drawings.put(drawing, 1);
+            } else {
+                if (count == 0) drawingRollbacks.remove(drawing);
+                drawings.put(drawing, count + 1);
+            }
+        }
+
+        synchronized void detachDrawing(Drawing drawing, boolean rollback) {
+            if (drawing == null) return;
+            Integer count = drawings.get(drawing);
+            if (count == null || count <= 0) throw new IllegalStateException("Drawing ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) {
+                    drawings.put(drawing, 0);
+                    if (rollback) drawingRollbacks.put(drawing, Boolean.TRUE);
+                    else drawingRollbacks.remove(drawing);
+                } else {
+                    drawings.remove(drawing);
+                    drawing.detachVisibilityGuard(this, rollback);
+                }
+            } else drawings.put(drawing, count - 1);
+        }
+
+        synchronized void commitDrawings() {
+            for (Drawing drawing : drawings.keySet()) drawing.commitAttachment();
         }
 
         synchronized void attachPosition(Position position) {
@@ -296,18 +341,28 @@ public class GameMap implements Printable {
         VisibilityGuard installed = new VisibilityGuard(guard);
         List<List<GridCell>> ownedGrid = copyGrid(grid);
         List<MapLayer> ownedLayers = new ArrayList<>(layers);
-        attachLayers(ownedLayers, installed);
+        List<Drawing> ownedDrawings = new ArrayList<>(drawings);
+        attachDrawings(ownedDrawings, installed);
         try {
-            attachCells(ownedGrid, installed);
+            attachLayers(ownedLayers, installed);
+            try {
+                attachCells(ownedGrid, installed);
+            } catch (RuntimeException | Error failure) {
+                for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+                throw failure;
+            }
         } catch (RuntimeException | Error failure) {
-            for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+            for (Drawing drawing : ownedDrawings) installed.detachDrawing(drawing, true);
             throw failure;
         }
         installed.commitAttachments();
+        installed.commitDrawings();
         grid = ownedGrid;
         layers = ownedLayers;
+        drawings = ownedDrawings;
         guardedGrid = guardedGrid(ownedGrid, installed);
         guardedLayers = new LayerView(ownedLayers, installed);
+        guardedDrawings = new DrawingView(ownedDrawings, installed);
         visibilityMutationGuard = installed;
         return new MutationGuard() {
             @Override public void begin() { installed.beginMutation(); }
@@ -319,10 +374,12 @@ public class GameMap implements Printable {
                         visibilityMutationGuard = null;
                         guardedGrid = null;
                         guardedLayers = null;
+                        guardedDrawings = null;
                         for (List<GridCell> row : grid)
                             if (row != null) for (GridCell cell : row)
                                 if (cell != null) cell.detachVisibilityGuard(installed);
                         for (MapLayer layer : layers) installed.detachLayer(layer);
+                        for (Drawing drawing : drawings) installed.detachDrawing(drawing, false);
                     }
                 }
             }
@@ -415,7 +472,7 @@ public class GameMap implements Printable {
         }
     }
 
-    private static final class LayerView extends AbstractList<MapLayer> implements RandomAccess {
+    private final class LayerView extends AbstractList<MapLayer> implements RandomAccess {
         private final List<MapLayer> layers;
         private final VisibilityGuard guard;
 
@@ -425,8 +482,13 @@ public class GameMap implements Printable {
         }
         @Override public MapLayer get(int index) { return layers.get(index); }
         @Override public int size() { return layers.size(); }
-        @Override public void add(int index, MapLayer layer) {
+        private void requireCurrent() {
             guard.requireMutation();
+            if (guard.active() && GameMap.this.layers != layers)
+                throw new IllegalStateException("Layer list view has been replaced.");
+        }
+        @Override public void add(int index, MapLayer layer) {
+            requireCurrent();
             if (guard.active()) guard.attachLayer(layer);
             try {
                 layers.add(index, layer);
@@ -437,7 +499,7 @@ public class GameMap implements Printable {
             }
         }
         @Override public MapLayer set(int index, MapLayer layer) {
-            guard.requireMutation();
+            requireCurrent();
             MapLayer previous = layers.get(index);
             if (guard.active()) guard.attachLayer(layer);
             layers.set(index, layer);
@@ -445,7 +507,7 @@ public class GameMap implements Printable {
             return previous;
         }
         @Override public MapLayer remove(int index) {
-            guard.requireMutation();
+            requireCurrent();
             MapLayer previous = layers.remove(index);
             modCount++;
             if (guard.active()) guard.detachLayer(previous);
@@ -453,8 +515,78 @@ public class GameMap implements Printable {
         }
     }
 
-    public List<Drawing> getDrawings() { return drawings; }
-    public void setDrawings(List<Drawing> drawings) { this.drawings = drawings != null ? drawings : new ArrayList<>(); }
+    public List<Drawing> getDrawings() {
+        VisibilityGuard guard = visibilityMutationGuard;
+        return guard != null && guard.active() ? guardedDrawings : drawings;
+    }
+
+    public void setDrawings(List<Drawing> drawings) {
+        requireVisibilityMutation();
+        VisibilityGuard guard = visibilityMutationGuard;
+        List<Drawing> replacement = drawings == null ? new ArrayList<>()
+            : guard == null ? drawings : new ArrayList<>(drawings);
+        if (guard != null) {
+            attachDrawings(replacement, guard);
+            for (Drawing drawing : this.drawings) guard.detachDrawing(drawing, false);
+            guardedDrawings = new DrawingView(replacement, guard);
+        }
+        this.drawings = replacement;
+    }
+
+    private static void attachDrawings(List<Drawing> drawings, VisibilityGuard guard) {
+        int attached = 0;
+        try {
+            for (Drawing drawing : drawings) {
+                guard.attachDrawing(drawing);
+                attached++;
+            }
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < attached; i++) guard.detachDrawing(drawings.get(i), true);
+            throw failure;
+        }
+    }
+
+    private final class DrawingView extends AbstractList<Drawing> implements RandomAccess {
+        private final List<Drawing> drawings;
+        private final VisibilityGuard guard;
+        DrawingView(List<Drawing> drawings, VisibilityGuard guard) {
+            this.drawings = drawings;
+            this.guard = guard;
+        }
+        @Override public Drawing get(int index) { return drawings.get(index); }
+        @Override public int size() { return drawings.size(); }
+        private void requireCurrent() {
+            guard.requireMutation();
+            if (guard.active() && GameMap.this.drawings != drawings)
+                throw new IllegalStateException("Drawing list view has been replaced.");
+        }
+        @Override public void add(int index, Drawing drawing) {
+            requireCurrent();
+            if (guard.active()) guard.attachDrawing(drawing);
+            try {
+                drawings.add(index, drawing);
+                modCount++;
+            } catch (RuntimeException | Error failure) {
+                if (guard.active()) guard.detachDrawing(drawing, true);
+                throw failure;
+            }
+        }
+        @Override public Drawing set(int index, Drawing drawing) {
+            requireCurrent();
+            Drawing previous = drawings.get(index);
+            if (guard.active()) guard.attachDrawing(drawing);
+            drawings.set(index, drawing);
+            if (guard.active()) guard.detachDrawing(previous, false);
+            return previous;
+        }
+        @Override public Drawing remove(int index) {
+            requireCurrent();
+            Drawing previous = drawings.remove(index);
+            modCount++;
+            if (guard.active()) guard.detachDrawing(previous, false);
+            return previous;
+        }
+    }
 
     public List<MapPin> getMapLinks() { return mapLinks; }
     public void setMapLinks(List<MapPin> mapLinks) { this.mapLinks = mapLinks != null ? mapLinks : new ArrayList<>(); }

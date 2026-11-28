@@ -393,6 +393,11 @@ public class LiveMapDraftsTest {
                 assertThrows(IllegalStateException.class, () -> carried.setPosition(new com.dnd.model.world.map.Position(1, 0)));
                 assertThrows(IllegalStateException.class, () -> player.pickUp(shared, item));
                 assertTrue(shared.getCell(0, 0).getOccupants().contains(item));
+                var previousInventory = player.getInventory();
+                draft.mutateVisibility(() -> {
+                    player.setInventory(java.util.List.of(carried));
+                    assertThrows(IllegalStateException.class, previousInventory::clear);
+                });
                 draft.mutateVisibility(() -> player.pickUp(shared, item));
                 assertTrue(player.getInventory().contains(item));
                 assertNull(item.getPosition());
@@ -458,7 +463,11 @@ public class LiveMapDraftsTest {
                 assertTrue(second.map().getLayers().isEmpty());
                 var input = new java.util.ArrayList<com.dnd.model.world.map.MapLayer>();
                 input.add(layer);
-                first.mutateVisibility(() -> first.map().setLayers(input));
+                var previousLayers = first.map().getLayers();
+                first.mutateVisibility(() -> {
+                    first.map().setLayers(input);
+                    assertThrows(IllegalStateException.class, previousLayers::clear);
+                });
                 input.clear();
                 assertEquals(1, first.map().getLayers().size());
                 first.mutateVisibility(() -> {
@@ -493,11 +502,75 @@ public class LiveMapDraftsTest {
         assertEquals(5, layer.getX(), 0);
     }
 
+    @Test public void drawingOwnershipProtectsPointsAndSurvivesFailedAttachment() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        var initial = new GameMap("first", "First", 1, 1);
+        initial.getCell(0, 0).setSightBlocking(false);
+        var player = new com.dnd.model.world.map.PlayerToken();
+        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(0, java.util.Set.of(), java.util.Set.of()));
+        initial.placeObject(player, 0, 0);
+        initial.getDrawings().add(new com.dnd.model.world.map.Drawing("shape",
+            com.dnd.model.world.map.Drawing.Type.LINE, "#ffffff", 1, false,
+            new java.util.ArrayList<>(java.util.List.of(0.0, 0.0, 1.0, 1.0))));
+        repos.maps().add(initial);
+        repos.maps().add(new GameMap("second", "Second", 1, 1));
+        var first = LiveMapDrafts.acquire(repos, "first");
+        var second = LiveMapDrafts.acquire(repos, "second");
+        var shape = first.map().getDrawings().getFirst();
+        var independent = new com.dnd.model.world.map.Drawing();
+        var alias = independent.getPoints();
+        try {
+            onFx(() -> {
+                assertThrows(IllegalStateException.class, () -> shape.setColor("#000000"));
+                assertThrows(IllegalStateException.class, () -> shape.getPoints().set(0, 9.0));
+                assertThrows(IllegalStateException.class, () -> first.map().getDrawings().clear());
+                assertThrows(IllegalStateException.class, () -> second.mutateVisibility(
+                    () -> second.map().setDrawings(java.util.List.of(independent, shape))));
+                alias.add(7.0);
+                assertEquals(java.util.List.of(7.0), independent.getPoints());
+                var input = new java.util.ArrayList<>(java.util.List.of(2.0, 3.0));
+                var invalidations = new AtomicInteger();
+                first.listenVisibilityInvalidation(this, () -> {
+                    assertEquals(java.util.List.of(0.0, 0.0, 1.0, 1.0), shape.getPoints());
+                    invalidations.incrementAndGet();
+                });
+                var viewer = (com.dnd.model.world.map.PlayerToken) first.map().getCell(0, 0).getOccupants().getFirst();
+                assertTrue(first.previewVisibility("scene", viewer)
+                    instanceof com.dnd.model.world.map.CharacterVisibilityLifecycle.Change);
+                var previousPoints = shape.getPoints();
+                var previousDrawings = first.map().getDrawings();
+                first.mutateVisibility(() -> {
+                    shape.setPoints(input);
+                    shape.setOpacity(.4);
+                    first.map().setDrawings(java.util.List.of(shape, shape));
+                    assertThrows(IllegalStateException.class, () -> previousPoints.set(0, 9.0));
+                    assertThrows(IllegalStateException.class, () -> previousDrawings.clear());
+                    first.map().getDrawings().remove(shape);
+                });
+                assertEquals(1, invalidations.get());
+                first.unlisten(this);
+                input.clear();
+                assertEquals(java.util.List.of(2.0, 3.0), shape.getPoints());
+                assertThrows(IllegalStateException.class, () -> shape.getPoints().clear());
+            });
+            first.save();
+            var reloaded = repos.maps().getById("first").getDrawings().getFirst();
+            assertEquals(java.util.List.of(2.0, 3.0), reloaded.getPoints());
+            assertEquals(.4, reloaded.getOpacity(), 0);
+        } finally {
+            first.release();
+            second.release();
+        }
+        shape.setColor("#000000");
+        shape.getPoints().add(4.0);
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);
         var initial = new GameMap("map", "Map", 2, 2);
         initial.getLayers().add(new com.dnd.model.world.map.MapLayer("layer", "Layer", null, 0, 0, 1, 1, 0));
+        initial.getDrawings().add(new com.dnd.model.world.map.Drawing());
         repos.maps().add(initial);
         var draft = LiveMapDrafts.acquire(repos, "map");
         onFx(() -> draft.mutateVisibility(() -> draft.map().getCell(0, 0).setPassable(false)));
@@ -509,7 +582,10 @@ public class LiveMapDraftsTest {
         Files.write(file, mapper.writeValueAsBytes(json));
         onFx(() -> assertThrows(IllegalStateException.class,
             () -> draft.mutateVisibility(() -> draft.map().getLayers().getFirst().setX(3))));
+        onFx(() -> assertThrows(IllegalStateException.class,
+            () -> draft.mutateVisibility(() -> draft.map().getDrawings().getFirst().setColor("#000000"))));
         assertEquals(0, draft.map().getLayers().getFirst().getX(), 0);
+        assertEquals("#c9a84c", draft.map().getDrawings().getFirst().getColor());
         assertThrows(IllegalStateException.class, draft::save);
         assertEquals("External", repos.maps().getById("map").getName());
         assertFalse(draft.map().getCell(0, 0).isPassable());

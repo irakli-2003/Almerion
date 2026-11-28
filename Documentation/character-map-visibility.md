@@ -5,8 +5,8 @@
 1. **Foundation implemented:** the GM map editor can classify sight per cell and
    configure a placed player token's range and reveal/hide overrides. The
    calculation produces a separate current view and coordinate deltas. An
-   in-memory lifecycle can recompute on explicit notifications and invalidate
-   failed views; it is not connected to the editors or any player view.
+   in-memory lifecycle powers the GM-only editor preview and invalidates it
+   for covered shared-draft mutations; it is not connected to any player view.
 2. **Still needed:** wiring change notifications from map, token, scene and GM
    actions; player views and a secure live integration for both desktop and web.
    The desktop LOS foundation does not publish or consume safe views. Existing
@@ -149,11 +149,18 @@ players without the additional security and ordering work below.
 
 ### Current mutation-wiring blocker
 
-The desktop editor and battle share one draft, but their notifications are tied
-to rendering and do not cover every mutation or failure. Model getters expose
-mutable grids and occupants; battle rewind, editor actions, history, retained
-drafts, CLI paths and external writes lack a unified visibility invalidation
-boundary. The repository lock does not serialize the in-memory mutations.
+The desktop editor and battle share one draft. A JavaFX-thread mutation boundary
+revokes the GM-only preview for covered sight, grid, token, inventory, terrain,
+layer and drawing mutations, rewind, observed conflicts, save and release. It is
+not a complete mutation feed or a player-safe projection.
+
+The coordinate calculation uses grid dimensions and sight classifications,
+player identity, position and occupants, and sight settings. Drawings, groups,
+links, initiative, effects, combat and character internals are not inputs to
+that calculation, but matter to shared saves and future projections. Group
+members, map links, initiative, nested effects, item, character and combat
+data and other setters remain unguarded. CLI paths and external writes also
+lack a unified visibility invalidation boundary.
 
 Before live wiring, route every relevant mutation and failure through one
 serialized boundary that atomically refreshes or invalidates affected views,

@@ -877,6 +877,9 @@ Keep that GM-only copy private. If all windows are closed during a conflict, the
 reopened until the original saved map is restored. The guard
 does not lock out other programs or older Almerion instances, and cannot guarantee against
 an external write racing the final file replacement. Close those programs while editing.
+Each interaction still reads and scans the complete catalogue on the UI thread, but builds a
+JSON tree only for the open map. Large catalogues or large maps can still cause drag latency;
+non-UTF-8 catalogues use the full-tree check.
 Battle rewind still restores its recorded creatures and removes later additions, including token
 edits made in the editor; its confirmation explains this before proceeding.
 

@@ -3,6 +3,8 @@ package com.dnd.data;
 import com.dnd.data.dto.MapCatalog;
 import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.MapPin;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -213,20 +215,79 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
 
     private JsonNode rawRevision(String id) {
         try {
-            JsonNode maps = mapMapper.readTree(mapPath.toFile()).path("maps");
-            if (!maps.isArray()) throw new IllegalStateException("Invalid map catalogue.");
-            JsonNode found = null;
-            for (JsonNode candidate : maps) {
-                if (id.equals(candidate.path("id").asText())) {
-                    if (found != null) throw new IllegalStateException("Duplicate map ID: " + id);
-                    found = candidate;
+            byte[] data = java.nio.file.Files.readAllBytes(mapPath);
+            if (mapMapper.isEnabled(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY))
+                return rawRevisionFromTree(id, data);
+            try (var parser = mapMapper.getFactory().createParser(data)) {
+                if (parser.nextToken() != JsonToken.START_OBJECT)
+                    throw new IllegalStateException("Invalid map catalogue.");
+                // Reader-backed parsers (e.g. UTF-16) expose character, not byte, offsets.
+                if (parser.currentTokenLocation().getByteOffset() < 0)
+                    return rawRevisionFromTree(id, data);
+                int start = -1, end = -1, matches = 0;
+                boolean validMaps = false;
+                while (parser.nextToken() != JsonToken.END_OBJECT) {
+                    String field = parser.currentName();
+                    var value = parser.nextToken();
+                    if (!"maps".equals(field)) {
+                        parser.skipChildren();
+                        continue;
+                    }
+                    validMaps = value == JsonToken.START_ARRAY;
+                    start = end = -1;
+                    matches = 0;
+                    if (!validMaps) {
+                        parser.skipChildren();
+                        continue;
+                    }
+                    while (parser.nextToken() != JsonToken.END_ARRAY) {
+                        int candidateStart = Math.toIntExact(parser.currentTokenLocation().getByteOffset());
+                        String candidateId = "";
+                        if (parser.currentToken() == JsonToken.START_OBJECT) {
+                            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                                String property = parser.currentName();
+                                parser.nextToken();
+                                if ("id".equals(property)) {
+                                    JsonNode idNode = mapMapper.readTree(parser);
+                                    candidateId = idNode.asText();
+                                } else {
+                                    parser.skipChildren();
+                                }
+                            }
+                        } else {
+                            if (parser.currentToken() == JsonToken.VALUE_STRING) parser.getText();
+                            parser.skipChildren();
+                        }
+                        if (id.equals(candidateId)) {
+                            matches++;
+                            start = candidateStart;
+                            end = Math.toIntExact(parser.currentLocation().getByteOffset());
+                        }
+                    }
+
                 }
+                if (!validMaps) throw new IllegalStateException("Invalid map catalogue.");
+                if (matches > 1) throw new IllegalStateException("Duplicate map ID: " + id);
+                if (matches == 0) throw new MapConflictException();
+                return mapMapper.readTree(data, start, end - start);
             }
-            if (found == null) throw new MapConflictException();
-            return found.deepCopy();
         } catch (java.io.IOException e) {
             throw new DataAccessException("Could not read the map revision.", e);
         }
+    }
+
+    private JsonNode rawRevisionFromTree(String id, byte[] data) throws java.io.IOException {
+        JsonNode maps = mapMapper.readTree(data).path("maps");
+        if (!maps.isArray()) throw new IllegalStateException("Invalid map catalogue.");
+        JsonNode found = null;
+        for (JsonNode candidate : maps) {
+            if (id.equals(candidate.path("id").asText())) {
+                if (found != null) throw new IllegalStateException("Duplicate map ID: " + id);
+                found = candidate;
+            }
+        }
+        if (found == null) throw new MapConflictException();
+        return found.deepCopy();
     }
 
     /**

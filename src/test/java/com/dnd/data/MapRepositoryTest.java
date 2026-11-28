@@ -230,4 +230,68 @@ public class MapRepositoryTest {
             () -> maps.saveIfUnchanged(loaded.map(), loaded.revision(), false));
         assertEquals("changed", mapper.readTree(path.toFile()).path("maps").get(0).path("futureField").asText());
     }
+
+    @Test
+    public void rawRevisionUsesLastMapsAndIdFieldsAndPreservesNestedUnicode() throws Exception {
+        MapRepository maps = repo();
+        var path = new CampaignPaths(temp.getRoot().toPath()).mapsFile();
+        java.nio.file.Files.createDirectories(path.getParent());
+        var mapper = JsonMappers.create();
+        String json = """
+            {"maps":[{"id":"target"},{"id":"target"}],
+             "extra":{"nested":[1,{"text":"\u03bb"}]},
+             "maps":[null, 42, ["target"], {"id":"other","value":{"id":"target"}},
+                     {"id":"other","id":"target","unknown":{"text":"\u4e16\u754c","array":[1,{"x":true}]}}]}
+            """;
+        java.nio.file.Files.writeString(path, json);
+        var expected = mapper.readTree(json).path("maps").get(4);
+        assertTrue(maps.isCurrent("target", expected));
+        assertFalse(maps.isCurrent("other", expected));
+        java.nio.file.Files.writeString(path, "{\"maps\":[{\"id\":\"target\"},{\"id\":\"target\"}]}");
+        assertThrows(IllegalStateException.class, () -> maps.isCurrent("target", expected));
+        java.nio.file.Files.writeString(path, "{\"maps\":[{\"id\":\"target\"}],\"maps\":{}}");
+        assertThrows(IllegalStateException.class, () -> maps.isCurrent("target", expected));
+        java.nio.file.Files.writeString(path, "{\"maps\":[]}");
+        assertThrows(MapRepository.MapConflictException.class, () -> maps.isCurrent("target", expected));
+        java.nio.file.Files.writeString(path, "{\"maps\":[\"value\"]}");
+        assertTrue(maps.isCurrent("", mapper.readTree("\"value\"")));
+    }
+
+    @Test
+    public void rawRevisionSupportsNonUtf8CataloguesAndStrictDuplicateDetection() throws Exception {
+        MapRepository maps = repo();
+        var path = new CampaignPaths(temp.getRoot().toPath()).mapsFile();
+        java.nio.file.Files.createDirectories(path.getParent());
+        String json = "{\"maps\":[{\"id\":\"target\",\"text\":\"\u4e16\u754c\"}]}";
+        var expected = JsonMappers.create().readTree(json).path("maps").get(0);
+        java.nio.file.Files.write(path, json.getBytes(java.nio.charset.StandardCharsets.UTF_16));
+        assertTrue(maps.isCurrent("target", expected));
+        var strictMapper = JsonMappers.create()
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+        MapRepository strict = new MapRepository(path, strictMapper);
+        java.nio.file.Files.writeString(path,
+            "{\"duplicate\":1,\"duplicate\":2,\"maps\":[{\"id\":\"target\"}]}");
+        assertThrows(DataAccessException.class, () -> strict.isCurrent("target", expected));
+    }
+
+    @Test
+    public void rawRevisionDetectsSameSizeExternalChangesAndMalformedUnrelatedData() throws Exception {
+        MapRepository maps = repo();
+        var path = new CampaignPaths(temp.getRoot().toPath()).mapsFile();
+        java.nio.file.Files.createDirectories(path.getParent());
+        String json = "{\"maps\":[{\"id\":\"target\",\"future\":\"one\"},{\"id\":\"other\",\"value\":\"ok\"}]}";
+        java.nio.file.Files.writeString(path, json);
+        var revision = JsonMappers.create().readTree(json).path("maps").get(0);
+        var timestamp = java.nio.file.Files.getLastModifiedTime(path);
+        java.nio.file.Files.writeString(path, json.replace("one", "two"));
+        java.nio.file.Files.setLastModifiedTime(path, timestamp);
+        assertFalse(maps.isCurrent("target", revision));
+        java.nio.file.Files.writeString(path, json.replace("\"ok\"", "\"\\q\""));
+        assertThrows(DataAccessException.class, () -> maps.isCurrent("target", revision));
+        byte[] invalidUtf8 = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int index = json.indexOf("ok");
+        invalidUtf8[index] = (byte) 0xff;
+        java.nio.file.Files.write(path, invalidUtf8);
+        assertThrows(DataAccessException.class, () -> maps.isCurrent("target", revision));
+    }
 }

@@ -193,6 +193,31 @@ if ($LASTEXITCODE -ne 0) { throw "Could not compile the fixture." }
 java -cp "$scratch;$deps" com.dnd.model.world.map.SyntheticVisibilityFixture
 ```
 
+For a separate two-recipient emulator fixture, compile and run
+`com.dnd.model.world.map.SyntheticCharacterProjectionFixture` using the same
+commands above, but replace the `javac` source with
+`src\test\java\com\dnd\model\world\map\SyntheticCharacterProjectionFixture.java`
+and the final Java class with
+`com.dnd.model.world.map.SyntheticCharacterProjectionFixture`. It writes only
+JSON to stdout and does not access campaign files or a publisher.
+
+The top-level `recipients` object contains `hero-a` and `hero-b`; each has
+`initial`, `moved`, and `rehidden` snapshots with `sceneName`, `cells`, and
+`tokens`, and the actual `moveDelta` and `rehideDelta` coordinate changes.
+A delta is `null` when the lifecycle emitted no coordinate change. Hero A
+moves twice; the second move hides a previously visible cell and token. Hero B
+remains separate. The entire combined output is a local test fixture, **not**
+a payload to send to either recipient.
+
+Fixture assumptions, not product rules: it includes a synthetic token exactly
+when its cell is currently visible and only allows `id`, `label`, `x`, and `y`;
+cells and tokens disappear immediately when no longer visible (no explored
+memory). Hidden synthetic cell and token markers and GM-only metadata are
+present in the fixture input but omitted from output. This does not decide token
+authorization, exploration policy, asset access or how a real client removes
+previously delivered data. It has no images and is not production projection,
+authorization, event wiring, or transport.
+
 The computation validates the whole grid and token identity, then casts rays
 within the bounded radius. Deltas are small when visibility changes little,
 but computation is not incremental. Cell hashing is mixed to avoid clustering

@@ -638,11 +638,12 @@ public class MapEditorScene extends BaseScene {
         Optional<String> res = nameDialog.showAndWait();
         if (res.isEmpty() || res.get().isBlank()) return;
 
-        for (String k : keys) stripKeyFromAllGroups(k);
-        int groupZ = keys.stream().mapToInt(this::zOrderOf).max().orElse(0);
         MapObjectGroup group = new MapObjectGroup("group_" + System.currentTimeMillis(), res.get().trim(), new ArrayList<>(keys));
-        group.setZOrder(groupZ);
-        map.getGroups().add(group);
+        if (!mutateVisibility(() -> {
+            for (String k : keys) stripKeyFromAllGroups(k);
+            group.setZOrder(keys.stream().mapToInt(this::zOrderOf).max().orElse(0));
+            map.getGroups().add(group);
+        })) return;
         selectedKey = "group:" + group.getId();
         refreshObjectsTree();
         renderCanvas();
@@ -654,12 +655,14 @@ public class MapEditorScene extends BaseScene {
         String id = item.getValue().key.substring(6);
         MapObjectGroup g = findGroup(id);
         if (g == null) return;
-        map.getGroups().removeIf(gr -> id.equals(gr.getId()));
-        for (MapObjectGroup parent : map.getGroups()) {
-            if (parent.getMemberKeys().remove("group:" + id)) {
-                parent.getMemberKeys().addAll(g.getMemberKeys());
+        if (!mutateVisibility(() -> {
+            map.getGroups().removeIf(gr -> id.equals(gr.getId()));
+            for (MapObjectGroup parent : map.getGroups()) {
+                if (parent.getMemberKeys().remove("group:" + id)) {
+                    parent.getMemberKeys().addAll(g.getMemberKeys());
+                }
             }
-        }
+        })) return;
         selectedKey = null;
         refreshObjectsTree();
         renderCanvas();

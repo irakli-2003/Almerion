@@ -244,6 +244,69 @@ public class MapEditorSceneTest {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
+    @Test public void editorGroupsAndUngroupsSharedLayers() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        GameMap initial = new GameMap("arena", "Arena", 5, 5);
+        initial.getLayers().add(new com.dnd.model.world.map.MapLayer("a", "A", null, 0, 0, 1, 1, 0));
+        initial.getLayers().add(new com.dnd.model.world.map.MapLayer("b", "B", null, 2, 0, 1, 1, 1));
+        repos.maps().add(initial);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            com.dnd.data.LiveMapDrafts.Draft draft = null;
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setDm(true);
+                session.setActiveMapId("arena");
+                Scene scene = new MapEditorScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                draft = com.dnd.data.LiveMapDrafts.acquire(repos, "arena");
+                var tree = (javafx.scene.control.TreeView<?>) scene.lookup(".tree-view");
+                tree.getSelectionModel().selectIndices(0, 1);
+                confirmNext(stage);
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Group Selected"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertEquals(1, draft.map().getGroups().size());
+                assertEquals(java.util.Set.of("layer:a", "layer:b"),
+                    new java.util.HashSet<>(draft.map().getGroups().getFirst().getMemberKeys()));
+                BaseScene owner = new BaseScene(session) {
+                    @Override public Scene build() { throw new UnsupportedOperationException(); }
+                };
+                new BattleMapWindow(owner, session, "arena").show();
+                Stage battle = javafx.stage.Window.getWindows().stream()
+                    .filter(w -> w instanceof Stage s && "Battle: Arena".equals(s.getTitle()))
+                    .map(w -> (Stage) w).findFirst().orElseThrow();
+                battle.close();
+                assertEquals(1, repos.maps().getById("arena").getGroups().size());
+                tree.getSelectionModel().select(0);
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Ungroup"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertTrue(draft.map().getGroups().isEmpty());
+                draft.save();
+                assertTrue(repos.maps().getById("arena").getGroups().isEmpty());
+            } catch (Throwable error) { failure.set(error); }
+            finally {
+                if (draft != null) draft.release();
+                new java.util.ArrayList<>(javafx.stage.Window.getWindows()).forEach(javafx.stage.Window::hide);
+                stage.setScene(new Scene(new VBox()));
+                stage.close();
+                done.countDown();
+            }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
     @Test public void openingBattleInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
         Path root = temp.getRoot().toPath();
         CampaignRepositories repos = new CampaignRepositories(root);

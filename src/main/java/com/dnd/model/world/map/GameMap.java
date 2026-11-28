@@ -45,6 +45,8 @@ public class GameMap implements Printable {
     private transient List<MapLayer> guardedLayers;
     @JsonIgnore
     private transient List<Drawing> guardedDrawings;
+    @JsonIgnore
+    private transient List<MapObjectGroup> guardedGroups;
 
     static final class VisibilityGuard {
         private volatile Runnable check;
@@ -53,6 +55,8 @@ public class GameMap implements Printable {
         private final Map<MapLayer, Integer> layers = new IdentityHashMap<>();
         private final Map<Drawing, Integer> drawings = new IdentityHashMap<>();
         private final Map<Drawing, Boolean> drawingRollbacks = new IdentityHashMap<>();
+        private final Map<MapObjectGroup, Integer> groups = new IdentityHashMap<>();
+        private final Map<MapObjectGroup, Boolean> groupRollbacks = new IdentityHashMap<>();
         private final Map<GuardedMapObject, Boolean> rollbacks = new IdentityHashMap<>();
         private boolean mutating;
 
@@ -86,6 +90,15 @@ public class GameMap implements Printable {
                     drawingIterator.remove();
                     drawing.detachVisibilityGuard(this, drawingRollbacks.remove(drawing) != null);
                 } else drawing.commitAttachment();
+            }
+            var groupIterator = groups.entrySet().iterator();
+            while (groupIterator.hasNext()) {
+                var entry = groupIterator.next();
+                MapObjectGroup group = entry.getKey();
+                if (entry.getValue() == 0) {
+                    groupIterator.remove();
+                    group.detachVisibilityGuard(this, groupRollbacks.remove(group) != null);
+                } else group.commitAttachment();
             }
             var layerIterator = layers.entrySet().iterator();
             while (layerIterator.hasNext()) {
@@ -204,6 +217,38 @@ public class GameMap implements Printable {
 
         synchronized void commitDrawings() {
             for (Drawing drawing : drawings.keySet()) drawing.commitAttachment();
+        }
+
+        synchronized void attachGroup(MapObjectGroup group) {
+            if (group == null) return;
+            Integer count = groups.get(group);
+            if (count == null) {
+                group.attachVisibilityGuard(this);
+                groups.put(group, 1);
+            } else {
+                if (count == 0) groupRollbacks.remove(group);
+                groups.put(group, count + 1);
+            }
+        }
+
+        synchronized void detachGroup(MapObjectGroup group, boolean rollback) {
+            if (group == null) return;
+            Integer count = groups.get(group);
+            if (count == null || count <= 0) throw new IllegalStateException("Group ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) {
+                    groups.put(group, 0);
+                    if (rollback) groupRollbacks.put(group, Boolean.TRUE);
+                    else groupRollbacks.remove(group);
+                } else {
+                    groups.remove(group);
+                    group.detachVisibilityGuard(this, rollback);
+                }
+            } else groups.put(group, count - 1);
+        }
+
+        synchronized void commitGroups() {
+            for (MapObjectGroup group : groups.keySet()) group.commitAttachment();
         }
 
         synchronized void attachPosition(Position position) {
@@ -342,27 +387,37 @@ public class GameMap implements Printable {
         List<List<GridCell>> ownedGrid = copyGrid(grid);
         List<MapLayer> ownedLayers = new ArrayList<>(layers);
         List<Drawing> ownedDrawings = new ArrayList<>(drawings);
-        attachDrawings(ownedDrawings, installed);
+        List<MapObjectGroup> ownedGroups = new ArrayList<>(groups);
+        attachGroups(ownedGroups, installed);
         try {
-            attachLayers(ownedLayers, installed);
+            attachDrawings(ownedDrawings, installed);
             try {
-                attachCells(ownedGrid, installed);
+                attachLayers(ownedLayers, installed);
+                try {
+                    attachCells(ownedGrid, installed);
+                } catch (RuntimeException | Error failure) {
+                    for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+                    throw failure;
+                }
             } catch (RuntimeException | Error failure) {
-                for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+                for (Drawing drawing : ownedDrawings) installed.detachDrawing(drawing, true);
                 throw failure;
             }
         } catch (RuntimeException | Error failure) {
-            for (Drawing drawing : ownedDrawings) installed.detachDrawing(drawing, true);
+            for (MapObjectGroup group : ownedGroups) installed.detachGroup(group, true);
             throw failure;
         }
         installed.commitAttachments();
         installed.commitDrawings();
+        installed.commitGroups();
         grid = ownedGrid;
         layers = ownedLayers;
         drawings = ownedDrawings;
+        groups = ownedGroups;
         guardedGrid = guardedGrid(ownedGrid, installed);
         guardedLayers = new LayerView(ownedLayers, installed);
         guardedDrawings = new DrawingView(ownedDrawings, installed);
+        guardedGroups = new GroupView(ownedGroups, installed);
         visibilityMutationGuard = installed;
         return new MutationGuard() {
             @Override public void begin() { installed.beginMutation(); }
@@ -375,11 +430,13 @@ public class GameMap implements Printable {
                         guardedGrid = null;
                         guardedLayers = null;
                         guardedDrawings = null;
+                        guardedGroups = null;
                         for (List<GridCell> row : grid)
                             if (row != null) for (GridCell cell : row)
                                 if (cell != null) cell.detachVisibilityGuard(installed);
                         for (MapLayer layer : layers) installed.detachLayer(layer);
                         for (Drawing drawing : drawings) installed.detachDrawing(drawing, false);
+                        for (MapObjectGroup group : groups) installed.detachGroup(group, false);
                     }
                 }
             }
@@ -626,8 +683,78 @@ public class GameMap implements Printable {
         partyPosition = new Position(x, y);
     }
 
-    public List<MapObjectGroup> getGroups() { return groups; }
-    public void setGroups(List<MapObjectGroup> groups) { this.groups = groups != null ? groups : new ArrayList<>(); }
+    public List<MapObjectGroup> getGroups() {
+        VisibilityGuard guard = visibilityMutationGuard;
+        return guard != null && guard.active() ? guardedGroups : groups;
+    }
+
+    public void setGroups(List<MapObjectGroup> groups) {
+        requireVisibilityMutation();
+        VisibilityGuard guard = visibilityMutationGuard;
+        List<MapObjectGroup> replacement = groups == null ? new ArrayList<>()
+            : guard == null ? groups : new ArrayList<>(groups);
+        if (guard != null) {
+            attachGroups(replacement, guard);
+            for (MapObjectGroup group : this.groups) guard.detachGroup(group, false);
+            guardedGroups = new GroupView(replacement, guard);
+        }
+        this.groups = replacement;
+    }
+
+    private static void attachGroups(List<MapObjectGroup> groups, VisibilityGuard guard) {
+        int attached = 0;
+        try {
+            for (MapObjectGroup group : groups) {
+                guard.attachGroup(group);
+                attached++;
+            }
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < attached; i++) guard.detachGroup(groups.get(i), true);
+            throw failure;
+        }
+    }
+
+    private final class GroupView extends AbstractList<MapObjectGroup> implements RandomAccess {
+        private final List<MapObjectGroup> groups;
+        private final VisibilityGuard guard;
+        GroupView(List<MapObjectGroup> groups, VisibilityGuard guard) {
+            this.groups = groups;
+            this.guard = guard;
+        }
+        @Override public MapObjectGroup get(int index) { return groups.get(index); }
+        @Override public int size() { return groups.size(); }
+        private void requireCurrent() {
+            guard.requireMutation();
+            if (guard.active() && GameMap.this.groups != groups)
+                throw new IllegalStateException("Group list view has been replaced.");
+        }
+        @Override public void add(int index, MapObjectGroup group) {
+            requireCurrent();
+            if (guard.active()) guard.attachGroup(group);
+            try {
+                groups.add(index, group);
+                modCount++;
+            } catch (RuntimeException | Error failure) {
+                if (guard.active()) guard.detachGroup(group, true);
+                throw failure;
+            }
+        }
+        @Override public MapObjectGroup set(int index, MapObjectGroup group) {
+            requireCurrent();
+            MapObjectGroup previous = groups.get(index);
+            if (guard.active()) guard.attachGroup(group);
+            groups.set(index, group);
+            if (guard.active()) guard.detachGroup(previous, false);
+            return previous;
+        }
+        @Override public MapObjectGroup remove(int index) {
+            requireCurrent();
+            MapObjectGroup previous = groups.remove(index);
+            modCount++;
+            if (guard.active()) guard.detachGroup(previous, false);
+            return previous;
+        }
+    }
 
     /**
      * Resizes {@link #grid} to exactly {@code width} x {@code height}, padding any missing

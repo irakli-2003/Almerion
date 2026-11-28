@@ -565,12 +565,59 @@ public class LiveMapDraftsTest {
         shape.getPoints().add(4.0);
     }
 
+    @Test public void groupOwnershipProtectsMembershipAndRestoresAliasesOnFailure() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        var initial = new GameMap("first", "First", 1, 1);
+        initial.getGroups().add(new com.dnd.model.world.map.MapObjectGroup("group", "Group",
+            new java.util.ArrayList<>(java.util.List.of("drawing:a"))));
+        repos.maps().add(initial);
+        repos.maps().add(new GameMap("second", "Second", 1, 1));
+        var first = LiveMapDrafts.acquire(repos, "first");
+        var second = LiveMapDrafts.acquire(repos, "second");
+        var group = first.map().getGroups().getFirst();
+        var independent = new com.dnd.model.world.map.MapObjectGroup();
+        var independentAlias = independent.getMemberKeys();
+        try {
+            onFx(() -> {
+                assertThrows(IllegalStateException.class, () -> group.setLabel("Changed"));
+                assertThrows(IllegalStateException.class, () -> group.getMemberKeys().clear());
+                assertThrows(IllegalStateException.class, () -> first.map().getGroups().clear());
+                assertThrows(IllegalStateException.class, () -> second.mutateVisibility(
+                    () -> second.map().setGroups(java.util.List.of(independent, group))));
+                independentAlias.add("layer:x");
+                assertEquals(java.util.List.of("layer:x"), independent.getMemberKeys());
+                var previousMembers = group.getMemberKeys();
+                var previousGroups = first.map().getGroups();
+                var members = new java.util.ArrayList<>(java.util.List.of("drawing:b"));
+                first.mutateVisibility(() -> {
+                    group.setMemberKeys(members);
+                    first.map().setGroups(java.util.List.of(group, group));
+                    assertThrows(IllegalStateException.class, previousMembers::clear);
+                    assertThrows(IllegalStateException.class, previousGroups::clear);
+                    first.map().getGroups().remove(group);
+                });
+                members.clear();
+                assertEquals(java.util.List.of("drawing:b"), group.getMemberKeys());
+                assertThrows(IllegalStateException.class, () -> group.setZOrder(1));
+            });
+            first.save();
+            assertEquals(java.util.List.of("drawing:b"), repos.maps().getById("first")
+                .getGroups().getFirst().getMemberKeys());
+        } finally {
+            first.release();
+            second.release();
+        }
+        group.setLabel("Detached");
+        group.getMemberKeys().clear();
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);
         var initial = new GameMap("map", "Map", 2, 2);
         initial.getLayers().add(new com.dnd.model.world.map.MapLayer("layer", "Layer", null, 0, 0, 1, 1, 0));
         initial.getDrawings().add(new com.dnd.model.world.map.Drawing());
+        initial.getGroups().add(new com.dnd.model.world.map.MapObjectGroup("group", "Group", new java.util.ArrayList<>()));
         repos.maps().add(initial);
         var draft = LiveMapDrafts.acquire(repos, "map");
         onFx(() -> draft.mutateVisibility(() -> draft.map().getCell(0, 0).setPassable(false)));
@@ -584,8 +631,11 @@ public class LiveMapDraftsTest {
             () -> draft.mutateVisibility(() -> draft.map().getLayers().getFirst().setX(3))));
         onFx(() -> assertThrows(IllegalStateException.class,
             () -> draft.mutateVisibility(() -> draft.map().getDrawings().getFirst().setColor("#000000"))));
+        onFx(() -> assertThrows(IllegalStateException.class,
+            () -> draft.mutateVisibility(() -> draft.map().getGroups().getFirst().getMemberKeys().add("layer:layer"))));
         assertEquals(0, draft.map().getLayers().getFirst().getX(), 0);
         assertEquals("#c9a84c", draft.map().getDrawings().getFirst().getColor());
+        assertTrue(draft.map().getGroups().getFirst().getMemberKeys().isEmpty());
         assertThrows(IllegalStateException.class, draft::save);
         assertEquals("External", repos.maps().getById("map").getName());
         assertFalse(draft.map().getCell(0, 0).isPassable());

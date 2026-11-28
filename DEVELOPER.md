@@ -332,8 +332,11 @@ Layer inputs are copied on attachment, and cross-draft ownership is rejected.
 Drawing list edits, drawing properties and point-list edits also require the
 boundary; editor creation, erasing, movement, resizing and style edits use it.
 Drawing lists and point inputs are copied on attachment, and drawings cannot
-belong to two live drafts. Objects, layers and drawings removed during a mutation
-remain guarded until it ends, so
+belong to two live drafts. Group list edits, properties and member keys also
+require the boundary; editor grouping, ungrouping and cascading deletion use it.
+Group and member-list inputs are copied on attachment, and cross-draft group
+ownership is rejected. Objects, layers, drawings and groups removed during a
+mutation remain guarded until it ends, so
 movement and rewind cannot expose a temporarily unguarded token. Draft grid,
 row and occupant list views reject direct edits, even inside the boundary;
 use the guarded map/cell APIs instead. Inputs are copied when attached so an
@@ -348,7 +351,7 @@ separate repository-loaded map forms and CLI pages do not share the draft and
 their persistent writes are guarded. Passability, terrain and cell effects do
 not currently change this coordinate calculation, although their assignments
 are guarded for shared-draft consistency. Shared-save safety is broader:
-groups, map links, initiative, sheet/combat state and mutable nested
+map links, initiative, sheet/combat state and mutable nested
 objects (including effect and item internals) can still bypass this boundary.
 An unowned object or position is not guarded until inserted. Ownership here is
 not a complete player-map mutation feed; future writers and other editor/battle

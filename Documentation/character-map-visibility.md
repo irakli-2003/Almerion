@@ -151,16 +151,17 @@ players without the additional security and ordering work below.
 
 The desktop editor and battle share one draft. A JavaFX-thread mutation boundary
 revokes the GM-only preview for covered sight, grid, token, inventory, terrain,
-layer and drawing mutations, rewind, observed conflicts, save and release. It is
-not a complete mutation feed or a player-safe projection.
+layer, drawing, group, map-link and initiative mutations, rewind, observed
+conflicts, save and release. It is not a complete mutation feed or a player-safe
+projection.
 
 The coordinate calculation uses grid dimensions and sight classifications,
 player identity, position and occupants, and sight settings. Drawings, groups,
 links, initiative, effects, combat and character internals are not inputs to
-that calculation, but matter to shared saves and future projections. Group
-members, map links, initiative, nested effects, item, character and combat
-data and other setters remain unguarded. CLI paths and external writes also
-lack a unified visibility invalidation boundary.
+that calculation, but matter to shared saves and future projections. Party
+position, nested effects, item, character and combat data and other setters
+remain unguarded. CLI paths and external writes also lack a unified visibility
+invalidation boundary.
 
 Before live wiring, route every relevant mutation and failure through one
 serialized boundary that atomically refreshes or invalidates affected views,

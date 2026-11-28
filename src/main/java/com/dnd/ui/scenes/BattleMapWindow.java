@@ -260,7 +260,7 @@ public class BattleMapWindow {
                 return;
             }
         }
-        map.ensureGridSize();
+        draft.mutateVisibility(map::ensureGridSize);
         repos.maps().refreshPinNames(map);
         syncFromSheets();
         seedSpeeds();

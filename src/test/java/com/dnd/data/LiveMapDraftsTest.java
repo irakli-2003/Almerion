@@ -2,6 +2,8 @@ package com.dnd.data;
 
 import com.dnd.model.world.map.GameMap;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import javafx.application.Platform;
+import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -15,7 +17,24 @@ import static org.junit.Assert.*;
 public class LiveMapDraftsTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
-    @Test public void windowsShareAndSaveOneDraftAndRetainItAcrossNavigation() {
+    @BeforeClass public static void toolkit() throws Exception {
+        var ready = new java.util.concurrent.CountDownLatch(1);
+        try { Platform.startup(ready::countDown); }
+        catch (IllegalStateException running) { ready.countDown(); }
+        assertTrue(ready.await(20, java.util.concurrent.TimeUnit.SECONDS));
+        Platform.setImplicitExit(false);
+    }
+
+    private static void onFx(Runnable action) throws Exception {
+        var result = new java.util.concurrent.CompletableFuture<Void>();
+        Platform.runLater(() -> {
+            try { action.run(); result.complete(null); }
+            catch (Throwable failure) { result.completeExceptionally(failure); }
+        });
+        result.get(20, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    @Test public void windowsShareAndSaveOneDraftAndRetainItAcrossNavigation() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);
         repos.maps().add(new GameMap("map", "Map", 2, 2));
@@ -26,7 +45,7 @@ public class LiveMapDraftsTest {
         Object owner = new Object();
         battle.listen(owner, updates::incrementAndGet);
         editor.map().getCell(0, 0).setPassable(false);
-        editor.changed(this);
+        onFx(() -> editor.changed(this));
         assertEquals(1, updates.get());
         assertFalse(battle.map().getCell(0, 0).isPassable());
         assertTrue(editor.dirty());
@@ -43,6 +62,40 @@ public class LiveMapDraftsTest {
         reopened.save();
         reopened.release();
         assertFalse(LiveMapDrafts.hasOpen(root));
+    }
+
+    @Test public void changeNotificationsRejectTheWrongThread() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        var map = new GameMap("map", "Map", 1, 1);
+        map.getCell(0, 0).setSightBlocking(false);
+        var player = new com.dnd.model.world.map.PlayerToken();
+        player.setInstanceId("hero");
+        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+        map.placeObject(player, 0, 0);
+        repos.maps().add(map);
+        var draft = LiveMapDrafts.acquire(repos, "map");
+        AtomicInteger updates = new AtomicInteger();
+        draft.listen(this, updates::incrementAndGet);
+        var invalidated = new java.util.concurrent.CountDownLatch(1);
+        var invalidatedOnFx = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            onFx(() -> {
+                draft.listenVisibilityInvalidation(this, () -> {
+                    invalidatedOnFx.set(Platform.isFxApplicationThread());
+                    invalidated.countDown();
+                });
+                var viewer = (com.dnd.model.world.map.PlayerToken) draft.map().getCell(0, 0).getOccupants().getFirst();
+                assertTrue(draft.previewVisibility("scene", viewer)
+                    instanceof com.dnd.model.world.map.CharacterVisibilityLifecycle.Change);
+            });
+            assertThrows(IllegalStateException.class, () -> draft.changed(new Object()));
+            assertEquals(0, updates.get());
+            assertTrue(invalidated.await(20, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(invalidatedOnFx.get());
+        } finally {
+            draft.unlisten(this);
+            draft.release();
+        }
     }
 
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {

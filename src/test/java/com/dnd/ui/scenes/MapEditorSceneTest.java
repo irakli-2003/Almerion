@@ -181,6 +181,61 @@ public class MapEditorSceneTest {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
+    @Test public void openingBattleInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        GameMap map = new GameMap("arena", "Arena", 3, 1);
+        for (var cell : map.getGrid().get(0)) cell.setSightBlocking(false);
+        PlayerToken player = new PlayerToken();
+        player.setInstanceId("hero");
+        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+        map.placeObject(player, 0, 0);
+        repos.maps().add(map);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            com.dnd.data.LiveMapDrafts.Draft draft = null;
+            Object owner = new Object();
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setDm(true);
+                session.setActiveMapId("arena");
+                Scene scene = new MapEditorScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                draft = com.dnd.data.LiveMapDrafts.acquire(repos, "arena");
+                GameMap shared = draft.map();
+                PlayerToken viewer = (PlayerToken) shared.getCell(0, 0).getOccupants().getFirst();
+                var previous = shared.getGrid();
+                var invalidated = new java.util.concurrent.atomic.AtomicInteger();
+                draft.listenVisibilityInvalidation(owner, () -> {
+                    assertSame(previous, shared.getGrid());
+                    invalidated.incrementAndGet();
+                });
+                assertTrue(draft.previewVisibility("scene", viewer)
+                    instanceof com.dnd.model.world.map.CharacterVisibilityLifecycle.Change);
+                BaseScene base = new BaseScene(session) {
+                    @Override public Scene build() { throw new UnsupportedOperationException(); }
+                };
+                new BattleMapWindow(base, session, "arena").show();
+                assertEquals(1, invalidated.get());
+                assertNotSame(previous, shared.getGrid());
+            } catch (Throwable error) { failure.set(error); }
+            finally {
+                if (draft != null) { draft.unlisten(owner); draft.release(); }
+                new java.util.ArrayList<>(javafx.stage.Window.getWindows()).forEach(javafx.stage.Window::hide);
+                stage.close();
+                done.countDown();
+            }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
     @Test public void sightBrushIsGatedAndPersistsOnBattleAndWorldMaps() throws Exception {
         Path root = temp.getRoot().toPath();
         CampaignRepositories repos = new CampaignRepositories(root);

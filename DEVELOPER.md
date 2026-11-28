@@ -301,11 +301,23 @@ The shared draft has a JavaFX-thread visibility boundary for the GM editor's
 one-shot sight preview. It invalidates that preview before covered sight-setting
 and brush edits, editor and battle token placement/movement/removal, and battle
 turn rewind; observed revision conflicts, saves, redraw notifications and draft
-release also revoke it. The boundary serializes these covered mutations and
-preview calculations on its own lock, not the entire mutable map API. Other
-editor/battle paths, direct model/list mutations, CLI operations and external
-writers are not comprehensively wired. History undo and campaign restore are
-blocked while a draft is open or retained rather than applied through it.
+release also revoke it. Editor and battle startup grid repair also goes through
+the boundary. Covered mutations, previews, saves, recovery copies, exports and
+releases reject reentrant visibility operations; draft change notifications must
+run on the JavaFX thread. The boundary serializes covered mutations and preview
+calculations on its own lock, not the entire mutable map API.
+
+The current visibility calculation reads grid dimensions, sight classifications,
+player identity, position and occupants, and sight settings. The UI's known
+writes to these fields use the boundary, including `TurnHistory.restore`;
+separate repository-loaded map forms and CLI pages do not share the draft and
+their persistent writes are guarded. Passability, terrain, artwork, map links,
+initiative and sheet/combat synchronization also mutate draft state but do not
+currently change this coordinate calculation. Direct `GameMap`, grid, occupant,
+token and `Position` mutation remains possible without the boundary; future
+writers and other editor/battle paths are not comprehensively wired or audited
+for player projections. History undo and campaign restore are blocked while a
+draft is open or retained rather than applied through it.
 Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
 events, expose them to players, or enable map publication. External writers can
 still race the revision check or final replacement.

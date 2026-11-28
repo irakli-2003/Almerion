@@ -158,7 +158,7 @@ public class MapEditorScene extends BaseScene {
 
         // Defensive: repair maps whose stored grid doesn't match their width/height (e.g. maps
         // created before GameMap.ensureGridSize() existed) so they can still be opened here.
-        map.ensureGridSize();
+        draft.mutateVisibility(map::ensureGridSize);
 
         FlowPane header = new FlowPane(12, 8);
         header.setMinHeight(Region.USE_PREF_SIZE);

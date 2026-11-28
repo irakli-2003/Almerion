@@ -63,6 +63,64 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void openingEditorInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
+        runBattle((battle, map, stage) -> {
+            UiSession session = (UiSession) field(battle, "uiSession");
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            var oldGrid = map.getGrid();
+            var invalidated = new java.util.concurrent.atomic.AtomicInteger();
+            Object owner = new Object();
+            draft.listenVisibilityInvalidation(owner, () -> {
+                assertSame(oldGrid, map.getGrid());
+                invalidated.incrementAndGet();
+            });
+            try {
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                session.setActiveMapId(map.getId());
+                Scene scene = new MapEditorScene(session).build();
+                session.primaryStage().setScene(scene);
+                assertEquals(1, invalidated.get());
+                assertNotSame(oldGrid, map.getGrid());
+                session.primaryStage().setScene(new Scene(new VBox()));
+            } finally { draft.unlisten(owner); }
+        });
+    }
+
+    @Test public void reentrantVisibilityOperationsAreRejectedBeforeMutation() throws Exception {
+        runBattle((battle, map, stage) -> {
+            for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
+            player.setSightSettings(new CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            Object owner = new Object();
+            var invalidated = new java.util.concurrent.atomic.AtomicInteger();
+            var recovery = temp.getRoot().toPath().resolve("reentrant-export.json");
+            draft.listenVisibilityInvalidation(owner, () -> {
+                assertThrows(IllegalStateException.class, () -> draft.previewVisibility("nested", player));
+                assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> fail("nested mutation")));
+                assertThrows(IllegalStateException.class, draft::save);
+                assertThrows(IllegalStateException.class, () -> draft.saveCopy("Nested copy"));
+                assertThrows(IllegalStateException.class, () -> draft.export(recovery));
+                assertThrows(IllegalStateException.class, draft::release);
+                invalidated.incrementAndGet();
+            });
+            try {
+                assertTrue(draft.previewVisibility("scene", player) instanceof CharacterVisibilityLifecycle.Change);
+                draft.mutateVisibility(() -> {
+                    assertEquals(1, invalidated.get());
+                    assertThrows(IllegalStateException.class, () -> draft.previewVisibility("nested", player));
+                    map.getCell(3, 2).setSightBlocking(true);
+                });
+                assertFalse(java.nio.file.Files.exists(recovery));
+                var next = (CharacterVisibilityLifecycle.Change) draft.previewVisibility("scene", player);
+                assertFalse(next.delta().revealed().contains(new CharacterVisibility.Cell(4, 2)));
+            } finally { draft.unlisten(owner); }
+        });
+    }
+
     @Test public void visibilityBoundaryRevokesBeforeFailureConflictAndRelease() throws Exception {
         runBattle((battle, map, stage) -> {
             for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);

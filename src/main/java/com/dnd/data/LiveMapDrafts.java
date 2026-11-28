@@ -120,6 +120,7 @@ public final class LiveMapDrafts {
         private final Object visibilityLock = new Object();
         private final CharacterVisibilityLifecycle visibility = new CharacterVisibilityLifecycle(visibilityLock);
         private boolean visibilityActive;
+        private boolean visibilityOperation;
         private JsonNode baseline;
         private JsonNode expected;
         private int references;
@@ -155,6 +156,10 @@ public final class LiveMapDrafts {
         }
 
         public void changed(Object source) {
+            if (!Platform.isFxApplicationThread()) {
+                invalidateVisibility();
+                throw new IllegalStateException("Shared map changes must be reported on the JavaFX thread.");
+            }
             invalidateVisibility();
             for (var entry : new ArrayList<>(listeners.entrySet())) {
                 if (entry.getKey() != source) entry.getValue().run();
@@ -164,24 +169,48 @@ public final class LiveMapDrafts {
         /** GM preview only. Results must be consumed immediately on the JavaFX thread. */
         public CharacterVisibilityLifecycle.Event previewVisibility(String sceneId, PlayerToken token) {
             requireVisibilityThread();
-            invalidateVisibility();
-            requireAttached();
-            requireCurrent();
-            synchronized (visibilityLock) {
-                var result = visibility.activate(sceneId, map, token);
-                visibilityActive = result instanceof CharacterVisibilityLifecycle.Change;
-                return result;
+            beginVisibilityOperation();
+            try {
+                invalidateVisibility();
+                requireAttached();
+                requireCurrent();
+                synchronized (visibilityLock) {
+                    var result = visibility.activate(sceneId, map, token);
+                    visibilityActive = result instanceof CharacterVisibilityLifecycle.Change;
+                    return result;
+                }
+            } finally {
+                endVisibilityOperation();
             }
         }
 
         /** Runs a covered in-memory mutation after revoking the current GM preview. */
         public void mutateVisibility(Runnable mutation) {
             requireVisibilityThread();
-            invalidateVisibility();
-            requireAttached();
-            requireCurrent();
+            beginVisibilityOperation();
+            try {
+                invalidateVisibility();
+                requireAttached();
+                requireCurrent();
+                synchronized (visibilityLock) {
+                    Objects.requireNonNull(mutation).run();
+                }
+            } finally {
+                endVisibilityOperation();
+            }
+        }
+
+        private void beginVisibilityOperation() {
             synchronized (visibilityLock) {
-                Objects.requireNonNull(mutation).run();
+                if (visibilityOperation)
+                    throw new IllegalStateException("A shared map visibility operation is already in progress.");
+                visibilityOperation = true;
+            }
+        }
+
+        private void endVisibilityOperation() {
+            synchronized (visibilityLock) {
+                visibilityOperation = false;
             }
         }
 
@@ -237,26 +266,36 @@ public final class LiveMapDrafts {
 
         /** Saves the complete shared draft, refusing changes made outside this draft. */
         public void save() {
-            invalidateVisibility();
-            requireCurrent();
-            for (Runnable hook : new ArrayList<>(saveHooks.values())) hook.run();
-            if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
-            SAVING.set(new SavePermit(this));
+            beginVisibilityOperation();
             try {
-                expected = repos.maps().saveDraft(map, expected);
+                invalidateVisibility();
+                requireCurrent();
+                for (Runnable hook : new ArrayList<>(saveHooks.values())) hook.run();
+                if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
+                SAVING.set(new SavePermit(this));
+                try {
+                    expected = repos.maps().saveDraft(map, expected);
+                } finally {
+                    SAVING.remove();
+                }
+                baseline = JsonMappers.create().valueToTree(map);
             } finally {
-                SAVING.remove();
+                endVisibilityOperation();
             }
-            baseline = JsonMappers.create().valueToTree(map);
         }
 
         public GameMap saveCopy(String name) {
-            if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
-            SAVING.set(new SavePermit(this));
+            beginVisibilityOperation();
             try {
-                return repos.maps().saveDraftCopy(map, name);
+                if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
+                SAVING.set(new SavePermit(this));
+                try {
+                    return repos.maps().saveDraftCopy(map, name);
+                } finally {
+                    SAVING.remove();
+                }
             } finally {
-                SAVING.remove();
+                endVisibilityOperation();
             }
         }
 
@@ -277,24 +316,34 @@ public final class LiveMapDrafts {
 
         /** Writes a separate recovery copy without replacing an existing file. */
         public void export(Path destination) throws java.io.IOException {
-            java.nio.file.Files.write(destination, JsonMappers.create().writerWithDefaultPrettyPrinter()
-                .writeValueAsBytes(map), java.nio.file.StandardOpenOption.CREATE_NEW,
-                java.nio.file.StandardOpenOption.WRITE);
+            beginVisibilityOperation();
+            try {
+                java.nio.file.Files.write(destination, JsonMappers.create().writerWithDefaultPrettyPrinter()
+                    .writeValueAsBytes(map), java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+            } finally {
+                endVisibilityOperation();
+            }
         }
 
         /** Dirty drafts remain available to reopen rather than disappearing on navigation. */
         public void release() {
-            invalidateVisibility();
-            synchronized (LiveMapDrafts.class) {
-                if (references <= 0) throw new IllegalStateException("Map draft was already released.");
-                references--;
-                if (references == 0 && !dirty()) {
-                    Map<String, Draft> maps = DRAFTS.get(root);
-                    if (maps != null && maps.get(map.getId()) == this) {
-                        maps.remove(map.getId());
-                        if (maps.isEmpty()) DRAFTS.remove(root);
+            beginVisibilityOperation();
+            try {
+                invalidateVisibility();
+                synchronized (LiveMapDrafts.class) {
+                    if (references <= 0) throw new IllegalStateException("Map draft was already released.");
+                    references--;
+                    if (references == 0 && !dirty()) {
+                        Map<String, Draft> maps = DRAFTS.get(root);
+                        if (maps != null && maps.get(map.getId()) == this) {
+                            maps.remove(map.getId());
+                            if (maps.isEmpty()) DRAFTS.remove(root);
+                        }
                     }
                 }
+            } finally {
+                endVisibilityOperation();
             }
         }
 

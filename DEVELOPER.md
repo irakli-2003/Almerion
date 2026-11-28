@@ -317,31 +317,39 @@ clean draft leaves the registry. Guarded methods do not themselves notify the
 other window; a caller must still invoke `Draft.changed` after a successful
 mutation.
 
-Cells in the attached grid also guard sight classification and their occupant
-setter/add/remove methods. Guarded grid replacement and repair attach new cells
-and detach removed cells; a cell already owned by another live draft is rejected
-before replacement. Player occupants and their positions are guarded while
-attached, including identity and sight settings; duplicate references are
-counted. Objects removed during a mutation remain guarded until it ends, so
+Cells in the attached grid guard sight, passability, terrain and effect
+assignment, plus their occupant setter/add/remove methods. Guarded grid
+replacement and repair attach new cells and detach removed cells; a cell
+already owned by another live draft is rejected before replacement. All
+built-in map objects and their positions are guarded while attached, including
+actor instance IDs, entity IDs and player sight settings; duplicate references
+are counted. Unknown `MapObject` implementations must derive from
+`GuardedMapObject` or cannot be attached to a live draft. Actor inventories
+and carried item-token positions are guarded too; their list edits require the
+boundary. Layer list edits and layer properties also require the boundary;
+editor add, delete, stacking, opacity, movement and resize operations use it.
+Layer inputs are copied on attachment, and cross-draft ownership is rejected.
+Objects and layers removed during a mutation remain guarded until it ends, so
 movement and rewind cannot expose a temporarily unguarded token. Draft grid,
 row and occupant list views reject direct edits, even inside the boundary;
 use the guarded map/cell APIs instead. Inputs are copied when attached so an
 old list reference cannot change the draft. Independently loaded maps retain
-their ordinary mutable model behavior unless they alias an owned cell, player
+their ordinary mutable model behavior unless they alias an owned cell, object
 or position; an object cannot be owned by two live drafts.
 
 The current visibility calculation reads grid dimensions, sight classifications,
 player identity, position and occupants, and sight settings. The UI's known
 writes to these fields use the boundary, including `TurnHistory.restore`;
 separate repository-loaded map forms and CLI pages do not share the draft and
-their persistent writes are guarded. Passability, terrain, artwork, map links,
-initiative and sheet/combat synchronization also mutate draft state but do not
-currently change this coordinate calculation. Other `GridCell` setters,
-non-player tokens and positions, other `GameMap` state, and mutable nested
-objects can still bypass the boundary. An unowned player or position is not
-guarded until inserted. Ownership here is not a complete player-map mutation
-feed; future writers and other editor/battle paths are not comprehensively wired
-or audited for player projections. History undo and campaign restore are blocked while a
+their persistent writes are guarded. Passability, terrain and cell effects do
+not currently change this coordinate calculation, although their assignments
+are guarded for shared-draft consistency. Shared-save safety is broader:
+drawings and groups, map links, initiative, sheet/combat state and mutable nested
+objects (including effect and item internals) can still bypass this boundary.
+An unowned object or position is not guarded until inserted. Ownership here is
+not a complete player-map mutation feed; future writers and other editor/battle
+paths are not comprehensively wired or audited for player projections. History
+undo and campaign restore are blocked while a
 draft is open or retained rather than applied through it.
 Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
 events, expose them to players, or enable map publication. External writers can

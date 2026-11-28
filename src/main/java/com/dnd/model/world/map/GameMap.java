@@ -3,11 +3,13 @@ package com.dnd.model.world.map;
 import com.dnd.model.interfaces.Printable;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.RandomAccess;
 
 /**
  * A rectangular grid of {@link GridCell} boxes belonging to a {@link com.dnd.model.world.Place}.
@@ -39,11 +41,15 @@ public class GameMap implements Printable {
     private transient volatile VisibilityGuard visibilityMutationGuard;
     @JsonIgnore
     private transient List<List<GridCell>> guardedGrid;
+    @JsonIgnore
+    private transient List<MapLayer> guardedLayers;
 
     static final class VisibilityGuard {
         private volatile Runnable check;
-        private final Map<PlayerToken, Integer> players = new IdentityHashMap<>();
+        private final Map<GuardedMapObject, Integer> objects = new IdentityHashMap<>();
         private final Map<Position, Integer> positions = new IdentityHashMap<>();
+        private final Map<MapLayer, Integer> layers = new IdentityHashMap<>();
+        private final Map<GuardedMapObject, Boolean> rollbacks = new IdentityHashMap<>();
         private boolean mutating;
 
         VisibilityGuard(Runnable check) { this.check = check; }
@@ -58,13 +64,23 @@ public class GameMap implements Printable {
 
         synchronized void endMutation() {
             mutating = false;
-            var iterator = players.entrySet().iterator();
-            while (iterator.hasNext()) {
-                var entry = iterator.next();
+            List<GuardedMapObject> removed = new ArrayList<>();
+            for (var entry : objects.entrySet())
+                if (entry.getValue() == 0) removed.add(entry.getKey());
+            for (GuardedMapObject object : removed) {
+                if (Integer.valueOf(0).equals(objects.get(object))) {
+                    objects.remove(object);
+                    object.detachVisibilityGuard(this, rollbacks.remove(object) != null);
+                }
+            }
+            commitAttachments();
+            var layerIterator = layers.entrySet().iterator();
+            while (layerIterator.hasNext()) {
+                var entry = layerIterator.next();
                 if (entry.getValue() == 0) {
-                    PlayerToken player = entry.getKey();
-                    iterator.remove();
-                    player.detachVisibilityGuard(this);
+                    MapLayer layer = entry.getKey();
+                    layerIterator.remove();
+                    layer.detachVisibilityGuard(this);
                 }
             }
             var positionIterator = positions.entrySet().iterator();
@@ -79,25 +95,70 @@ public class GameMap implements Printable {
         }
 
         synchronized void attachOccupant(MapObject occupant) {
-            if (!(occupant instanceof PlayerToken player)) return;
-            Integer count = players.get(player);
+            if (occupant == null) return;
+            if (!(occupant instanceof GuardedMapObject object))
+                throw new IllegalStateException("Unsupported map object cannot be attached to a live draft.");
+            Integer count = objects.get(object);
             if (count == null) {
-                player.attachVisibilityGuard(this);
-                players.put(player, 1);
-            } else players.put(player, count + 1);
+                object.attachVisibilityGuard(this);
+                objects.put(object, 1);
+            } else {
+                if (count == 0) rollbacks.remove(object);
+                objects.put(object, count + 1);
+            }
         }
 
         synchronized void detachOccupant(MapObject occupant) {
-            if (!(occupant instanceof PlayerToken player)) return;
-            Integer count = players.get(player);
-            if (count == null || count <= 0) throw new IllegalStateException("Player token ownership is inconsistent.");
+            detachOccupant(occupant, false);
+        }
+
+        synchronized void rollbackOccupant(MapObject occupant) {
+            detachOccupant(occupant, true);
+        }
+
+        private void detachOccupant(MapObject occupant, boolean rollback) {
+            if (occupant == null) return;
+            if (!(occupant instanceof GuardedMapObject object))
+                throw new IllegalStateException("Unsupported map object cannot be attached to a live draft.");
+            Integer count = objects.get(object);
+            if (count == null || count <= 0) throw new IllegalStateException("Map object ownership is inconsistent.");
             if (count == 1) {
-                if (mutating) players.put(player, 0);
-                else {
-                    players.remove(player);
-                    player.detachVisibilityGuard(this);
+                if (mutating) {
+                    objects.put(object, 0);
+                    if (rollback) rollbacks.put(object, Boolean.TRUE);
+                    else rollbacks.remove(object);
                 }
-            } else players.put(player, count - 1);
+                else {
+                    objects.remove(object);
+                    object.detachVisibilityGuard(this, rollback);
+                }
+            } else objects.put(object, count - 1);
+        }
+
+        synchronized void commitAttachments() {
+            for (GuardedMapObject object : objects.keySet()) object.commitAttachment();
+        }
+
+        synchronized void attachLayer(MapLayer layer) {
+            if (layer == null) return;
+            Integer count = layers.get(layer);
+            if (count == null) {
+                layer.attachVisibilityGuard(this);
+                layers.put(layer, 1);
+            } else layers.put(layer, count + 1);
+        }
+
+        synchronized void detachLayer(MapLayer layer) {
+            if (layer == null) return;
+            Integer count = layers.get(layer);
+            if (count == null || count <= 0) throw new IllegalStateException("Layer ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) layers.put(layer, 0);
+                else {
+                    layers.remove(layer);
+                    layer.detachVisibilityGuard(this);
+                }
+            } else layers.put(layer, count - 1);
         }
 
         synchronized void attachPosition(Position position) {
@@ -234,9 +295,19 @@ public class GameMap implements Printable {
         if (visibilityMutationGuard != null) throw new IllegalStateException("Map mutations are already guarded.");
         VisibilityGuard installed = new VisibilityGuard(guard);
         List<List<GridCell>> ownedGrid = copyGrid(grid);
-        attachCells(ownedGrid, installed);
+        List<MapLayer> ownedLayers = new ArrayList<>(layers);
+        attachLayers(ownedLayers, installed);
+        try {
+            attachCells(ownedGrid, installed);
+        } catch (RuntimeException | Error failure) {
+            for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+            throw failure;
+        }
+        installed.commitAttachments();
         grid = ownedGrid;
+        layers = ownedLayers;
         guardedGrid = guardedGrid(ownedGrid, installed);
+        guardedLayers = new LayerView(ownedLayers, installed);
         visibilityMutationGuard = installed;
         return new MutationGuard() {
             @Override public void begin() { installed.beginMutation(); }
@@ -247,9 +318,11 @@ public class GameMap implements Printable {
                         installed.release();
                         visibilityMutationGuard = null;
                         guardedGrid = null;
+                        guardedLayers = null;
                         for (List<GridCell> row : grid)
                             if (row != null) for (GridCell cell : row)
                                 if (cell != null) cell.detachVisibilityGuard(installed);
+                        for (MapLayer layer : layers) installed.detachLayer(layer);
                     }
                 }
             }
@@ -311,8 +384,74 @@ public class GameMap implements Printable {
         grid = replacement;
     }
 
-    public List<MapLayer> getLayers() { return layers; }
-    public void setLayers(List<MapLayer> layers) { this.layers = layers != null ? layers : new ArrayList<>(); }
+    public List<MapLayer> getLayers() {
+        VisibilityGuard guard = visibilityMutationGuard;
+        return guard != null && guard.active() ? guardedLayers : layers;
+    }
+
+    public void setLayers(List<MapLayer> layers) {
+        requireVisibilityMutation();
+        VisibilityGuard guard = visibilityMutationGuard;
+        List<MapLayer> replacement = layers == null ? new ArrayList<>()
+            : guard == null ? layers : new ArrayList<>(layers);
+        if (guard != null) {
+            attachLayers(replacement, guard);
+            for (MapLayer layer : this.layers) guard.detachLayer(layer);
+            guardedLayers = new LayerView(replacement, guard);
+        }
+        this.layers = replacement;
+    }
+
+    private static void attachLayers(List<MapLayer> layers, VisibilityGuard guard) {
+        int attached = 0;
+        try {
+            for (MapLayer layer : layers) {
+                guard.attachLayer(layer);
+                attached++;
+            }
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < attached; i++) guard.detachLayer(layers.get(i));
+            throw failure;
+        }
+    }
+
+    private static final class LayerView extends AbstractList<MapLayer> implements RandomAccess {
+        private final List<MapLayer> layers;
+        private final VisibilityGuard guard;
+
+        LayerView(List<MapLayer> layers, VisibilityGuard guard) {
+            this.layers = layers;
+            this.guard = guard;
+        }
+        @Override public MapLayer get(int index) { return layers.get(index); }
+        @Override public int size() { return layers.size(); }
+        @Override public void add(int index, MapLayer layer) {
+            guard.requireMutation();
+            if (guard.active()) guard.attachLayer(layer);
+            try {
+                layers.add(index, layer);
+                modCount++;
+            } catch (RuntimeException | Error failure) {
+                if (guard.active()) guard.detachLayer(layer);
+                throw failure;
+            }
+        }
+        @Override public MapLayer set(int index, MapLayer layer) {
+            guard.requireMutation();
+            MapLayer previous = layers.get(index);
+            if (guard.active()) guard.attachLayer(layer);
+            layers.set(index, layer);
+            if (guard.active()) guard.detachLayer(previous);
+            return previous;
+        }
+        @Override public MapLayer remove(int index) {
+            guard.requireMutation();
+            MapLayer previous = layers.remove(index);
+            modCount++;
+            if (guard.active()) guard.detachLayer(previous);
+            return previous;
+        }
+    }
 
     public List<Drawing> getDrawings() { return drawings; }
     public void setDrawings(List<Drawing> drawings) { this.drawings = drawings != null ? drawings : new ArrayList<>(); }

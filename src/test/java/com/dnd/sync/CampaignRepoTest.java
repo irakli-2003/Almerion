@@ -79,7 +79,7 @@ public class CampaignRepoTest {
         repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
         assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).connect(remote).outcome());
         var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
-        draft.map().getCell(0, 0).setPassable(false);
+        draft.map().setName("Unsaved map");
         try {
             var direct = repo(root).sync();
             assertEquals(CampaignRepo.Outcome.FAILED, direct.outcome());

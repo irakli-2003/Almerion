@@ -63,6 +63,19 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void battleWallPaintingUsesTheGuardedSharedCell() throws Exception {
+        runBattle((battle, map, stage) -> {
+            button(stage, "Walls: off").fire();
+            Canvas canvas = (Canvas) field(battle, "canvas");
+            GridCell cell = map.getCell(4, 0);
+            assertThrows(IllegalStateException.class, () -> cell.setPassable(false));
+            assertThrows(IllegalStateException.class, () -> cell.setTerrain(TerrainType.WATER));
+            assertThrows(IllegalStateException.class, () -> cell.setEffect(null));
+            javafx.event.Event.fireEvent(canvas, canvasPress(canvas, 4 * 48 + 12, 12));
+            assertFalse(cell.isPassable());
+        });
+    }
+
     @Test public void openingEditorInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
         runBattle((battle, map, stage) -> {
             UiSession session = (UiSession) field(battle, "uiSession");
@@ -401,7 +414,8 @@ public class BattleMapWindowTest {
             var mapper = com.dnd.data.JsonMappers.create();
             var external = mapper.readTree(original);
             ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)).put("name", "External");
-            map.getCell(1, 0).setPassable(false);
+            ((com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft"))
+                .mutateVisibility(() -> map.getCell(1, 0).setPassable(false));
             java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
             Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
             var request = new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST);
@@ -667,7 +681,8 @@ public class BattleMapWindowTest {
             canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 12, 12));
             canvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 12, 12));
             int movement = state.movementRemaining();
-            map.getCell(4, 4).setPassable(false);
+            ((com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft"))
+                .mutateVisibility(() -> map.getCell(4, 4).setPassable(false));
             canvas.getOnMousePressed().handle(mouse(MouseButton.SECONDARY, 4 * 48 + 12, 4 * 48 + 12));
             assertEquals(new Position(4, 4), rabbit.getPosition());
             assertEquals(movement, state.movementRemaining());
@@ -1043,8 +1058,9 @@ public class BattleMapWindowTest {
             var external = mapper.readTree(original);
             ((com.fasterxml.jackson.databind.node.ObjectNode) external.path("maps").get(0)
                 .path("grid").get(0).get(1)).put("sightBlocking", true);
+            ((com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft"))
+                .mutateVisibility(() -> map.getCell(4, 0).setPassable(false));
             java.nio.file.Files.write(file, mapper.writeValueAsBytes(external));
-            map.getCell(4, 0).setPassable(false);
             Field dirty = battle.getClass().getDeclaredField("dirty");
             dirty.setAccessible(true);
             dirty.setBoolean(battle, true);

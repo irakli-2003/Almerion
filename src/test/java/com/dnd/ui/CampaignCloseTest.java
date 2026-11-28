@@ -173,7 +173,7 @@ public class CampaignCloseTest {
             router.goTo(SceneType.STORYLINE);
             stage.show();
             var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
-            draft.map().getCell(0, 0).setPassable(false);
+            draft.map().setName("Unsaved map");
             draft.release();
             var departures = new AtomicInteger();
             router.leaveCampaign(departures::incrementAndGet);

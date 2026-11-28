@@ -317,7 +317,7 @@ public class BattleMapWindow {
 
         Scene scene = owner.themedScene(root, 1200, 800);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
-            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+            if (!BaseScene.isMapRecoveryEvent(e) && !guardedByCellMutation(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
             if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
@@ -898,7 +898,7 @@ public class BattleMapWindow {
             status("Can't wall off a square with something standing on it.");
             return;
         }
-        cell.setPassable(!cell.isPassable());
+        if (!mutateVisibility(() -> cell.setPassable(!cell.isPassable()))) return;
         dirty = true;
         render();
         status("(" + cx + ", " + cy + ") is now " + (cell.isPassable() ? "floor." : "a wall."));
@@ -953,7 +953,7 @@ public class BattleMapWindow {
 
     private void paintTerrainAt(int cx, int cy) {
         if (cx < 0 || cy < 0 || cx >= map.getWidth() || cy >= map.getHeight()) return;
-        map.getCell(cx, cy).setTerrain(paintTerrain);
+        if (!mutateVisibility(() -> map.getCell(cx, cy).setTerrain(paintTerrain))) return;
         dirty = true;
         render();
     }
@@ -1090,6 +1090,11 @@ public class BattleMapWindow {
             if (!draftCurrent()) return false;
             throw error;
         }
+    }
+
+    private boolean guardedByCellMutation(javafx.scene.input.MouseEvent event) {
+        return event.getTarget() == canvas && event.getButton() == javafx.scene.input.MouseButton.PRIMARY
+            && (wallPaintMode || paintTerrain != null);
     }
 
     private void sharedMapChanged() {

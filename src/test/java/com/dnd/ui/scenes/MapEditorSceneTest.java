@@ -181,6 +181,59 @@ public class MapEditorSceneTest {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
+    @Test public void editorLayerControlsMutateTheSharedDraft() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        GameMap initial = new GameMap("arena", "Arena", 8, 8);
+        var layer = new com.dnd.model.world.map.MapLayer("layer", "Layer", null, 0, 0, 4, 4, 0);
+        layer.setOpacity(.6);
+        initial.getLayers().add(layer);
+        repos.maps().add(initial);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            com.dnd.data.LiveMapDrafts.Draft draft = null;
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setActiveMapId("arena");
+                Scene scene = new MapEditorScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                draft = com.dnd.data.LiveMapDrafts.acquire(repos, "arena");
+                var sharedLayer = draft.map().getLayers().getFirst();
+                var tree = (javafx.scene.control.TreeView<?>) scene.lookup(".tree-view");
+                tree.getSelectionModel().select(0);
+                var slider = (javafx.scene.control.Slider) scene.lookup(".slider");
+                assertEquals(.6, slider.getValue(), .001);
+                slider.setValue(.3);
+                assertEquals(.3, sharedLayer.getOpacity(), .001);
+                Canvas canvas = (Canvas) scene.lookup("#map-editor-canvas");
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 96, 96));
+                canvas.getOnMouseDragged().handle(new MouseEvent(MouseEvent.MOUSE_DRAGGED,
+                    144, 96, 144, 96, MouseButton.PRIMARY, 1, false, false, false, false,
+                    true, false, false, false, false, true, null));
+                canvas.getOnMouseReleased().handle(mouse(MouseEvent.MOUSE_RELEASED, 144, 96));
+                assertEquals(1, sharedLayer.getX(), .001);
+                draft.save();
+                assertEquals(1, repos.maps().getById("arena").getLayers().getFirst().getX(), .001);
+            } catch (Throwable error) { failure.set(error); }
+            finally {
+                if (draft != null) draft.release();
+                stage.setScene(new Scene(new VBox()));
+                stage.close();
+                done.countDown();
+            }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
     @Test public void openingBattleInvalidatesBeforeReplacingTheSharedGrid() throws Exception {
         Path root = temp.getRoot().toPath();
         CampaignRepositories repos = new CampaignRepositories(root);

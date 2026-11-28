@@ -36,6 +36,7 @@ public class GridCell {
     }
 
     public void setPassable(boolean passable) {
+        requireVisibilityMutation();
         this.passable = passable;
     }
 
@@ -55,6 +56,7 @@ public class GridCell {
 
     /** Null-tolerant so maps saved before terrain existed still load as normal ground. */
     public void setTerrain(TerrainType terrain) {
+        requireVisibilityMutation();
         this.terrain = terrain != null ? terrain : TerrainType.NORMAL;
     }
 
@@ -63,6 +65,7 @@ public class GridCell {
     }
 
     public void setEffect(Effect effect) {
+        requireVisibilityMutation();
         this.effect = effect;
     }
 
@@ -93,7 +96,7 @@ public class GridCell {
         try {
             occupants.add(object);
         } catch (RuntimeException | Error failure) {
-            if (guard != null && guard.active()) guard.detachOccupant(object);
+            if (guard != null && guard.active()) guard.rollbackOccupant(object);
             throw failure;
         }
     }
@@ -132,7 +135,7 @@ public class GridCell {
 
     synchronized void rollbackVisibilityGuard(GameMap.VisibilityGuard guard, List<MapObject> previous) {
         if (visibilityGuard == guard) {
-            for (MapObject occupant : occupants) guard.detachOccupant(occupant);
+            for (MapObject occupant : occupants) guard.rollbackOccupant(occupant);
             visibilityGuard = null;
             guardedOccupants = null;
             occupants = previous;
@@ -152,7 +155,7 @@ public class GridCell {
                 attached++;
             }
         } catch (RuntimeException | Error failure) {
-            for (int i = 0; i < attached; i++) guard.detachOccupant(occupants.get(i));
+            for (int i = 0; i < attached; i++) guard.rollbackOccupant(occupants.get(i));
             throw failure;
         }
     }

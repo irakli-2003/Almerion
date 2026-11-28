@@ -115,6 +115,7 @@ public class MapEditorScene extends BaseScene {
     /** Opacity given to newly drawn shapes; also the slider's resting value with nothing selected. */
     private double drawOpacity = 1.0;
     private javafx.scene.control.Slider opacitySlider;
+    private boolean syncingOpacitySlider;
     private final List<double[]> penPoints = new ArrayList<>();
     private boolean shapeDrawing = false;
     private double shapeStartX, shapeStartY, shapeCurX, shapeCurY;
@@ -210,10 +211,10 @@ public class MapEditorScene extends BaseScene {
         root.getChildren().add(split);
         Scene scene = wrapInScene(root);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
-            if (!isMapRecoveryEvent(e) && !guardedBySightMutation(e) && !draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !guardedByCellMutation(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
-            if (!isMapRecoveryEvent(e) && !guardedBySightMutation(e) && !draftCurrent()) e.consume();
+            if (!isMapRecoveryEvent(e) && !guardedByCellMutation(e) && !draftCurrent()) e.consume();
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
             if (!isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
@@ -497,7 +498,7 @@ public class MapEditorScene extends BaseScene {
     /** Moves the currently selected object one step forward/back in the shared layer/drawing/group stack. */
     private void moveSelectedZ(int delta) {
         if (selectedKey == null) return;
-        setZOrderOf(selectedKey, Math.max(0, zOrderOf(selectedKey) + delta));
+        if (!mutateVisibility(() -> setZOrderOf(selectedKey, Math.max(0, zOrderOf(selectedKey) + delta)))) return;
         refreshObjectsTree();
         renderCanvas();
     }
@@ -612,7 +613,9 @@ public class MapEditorScene extends BaseScene {
         styleDialog(confirm);
         confirm.showAndWait().ifPresent(bt -> {
             if (bt == ButtonType.OK) {
-                for (String key : keys) deleteKeyCascade(key);
+                if (!mutateVisibility(() -> {
+                    for (String key : keys) deleteKeyCascade(key);
+                })) return;
                 selectedKey = null;
                 refreshObjectsTree();
                 renderCanvas();
@@ -812,6 +815,7 @@ public class MapEditorScene extends BaseScene {
         opacitySlider.valueProperty().addListener((obs, old, val) -> {
             double v = val.doubleValue();
             opacityValue.setText(Math.round(v * 100) + "%");
+            if (syncingOpacitySlider) return;
             if (selectedKey != null) applyOpacityToSelection(v);
             else drawOpacity = v;
         });
@@ -841,7 +845,7 @@ public class MapEditorScene extends BaseScene {
 
     /** Fades whatever is selected, recursing into groups so a whole group dims together. */
     private void applyOpacityToSelection(double value) {
-        applyOpacity(selectedKey, value);
+        if (!mutateVisibility(() -> applyOpacity(selectedKey, value))) return;
         renderCanvas();
     }
 
@@ -863,7 +867,12 @@ public class MapEditorScene extends BaseScene {
     private void syncOpacitySlider() {
         if (opacitySlider == null) return;
         Double current = opacityOf(selectedKey);
-        opacitySlider.setValue(current != null ? current : drawOpacity);
+        syncingOpacitySlider = true;
+        try {
+            opacitySlider.setValue(current != null ? current : drawOpacity);
+        } finally {
+            syncingOpacitySlider = false;
+        }
     }
 
     private Double opacityOf(String key) {
@@ -1093,7 +1102,7 @@ public class MapEditorScene extends BaseScene {
                 MapLayer newLayer = new MapLayer(layerId, labelField.getText().trim(), rel,
                     xSpinner.getValue(), ySpinner.getValue(), wSpinner.getValue(), hSpinner.getValue(), nextZ);
                 newLayer.setFillColor(fillColorHex);
-                map.getLayers().add(newLayer);
+                if (!mutateVisibility(() -> map.getLayers().add(newLayer))) return;
                 refreshObjectsTree();
                 renderCanvas();
                 dialogStage.close();
@@ -1231,12 +1240,12 @@ public class MapEditorScene extends BaseScene {
                         dragHoverCy = (int) (e.getY() / CELL_SIZE);
                         renderCanvas();
                     } else if (resizeActive) {
-                        resizeTo(e.getX() / CELL_SIZE, e.getY() / CELL_SIZE);
+                        if (!mutateVisibility(() -> resizeTo(e.getX() / CELL_SIZE, e.getY() / CELL_SIZE))) return;
                         renderCanvas();
                     } else if (dragging && selectedKey != null) {
                         double dx = (e.getX() - dragLastX) / CELL_SIZE;
                         double dy = (e.getY() - dragLastY) / CELL_SIZE;
-                        translateKey(selectedKey, dx, dy);
+                        if (!mutateVisibility(() -> translateKey(selectedKey, dx, dy))) return;
                         dragLastX = e.getX(); dragLastY = e.getY();
                         renderCanvas();
                     }
@@ -1277,10 +1286,12 @@ public class MapEditorScene extends BaseScene {
                     boolean wasActive = dragging || resizeActive;
                     MapLayer l = selectedLayer();
                     if (l != null) {
-                        l.setX(Math.round(l.getX() * 2) / 2.0);
-                        l.setY(Math.round(l.getY() * 2) / 2.0);
-                        l.setWidth(Math.round(l.getWidth() * 2) / 2.0);
-                        l.setHeight(Math.round(l.getHeight() * 2) / 2.0);
+                        if (!mutateVisibility(() -> {
+                            l.setX(Math.round(l.getX() * 2) / 2.0);
+                            l.setY(Math.round(l.getY() * 2) / 2.0);
+                            l.setWidth(Math.round(l.getWidth() * 2) / 2.0);
+                            l.setHeight(Math.round(l.getHeight() * 2) / 2.0);
+                        })) return;
                     }
                     dragging = false;
                     resizeActive = false;
@@ -1301,8 +1312,10 @@ public class MapEditorScene extends BaseScene {
             MapLayer l = selectedLayer();
             if (l != null && e.isControlDown()) {
                 double delta = e.getDeltaY() > 0 ? 0.5 : -0.5;
-                l.setWidth(Math.max(1, l.getWidth() + delta));
-                l.setHeight(Math.max(1, l.getHeight() + delta));
+                if (!mutateVisibility(() -> {
+                    l.setWidth(Math.max(1, l.getWidth() + delta));
+                    l.setHeight(Math.max(1, l.getHeight() + delta));
+                })) return;
                 renderCanvas();
                 e.consume();
             }
@@ -1417,7 +1430,7 @@ public class MapEditorScene extends BaseScene {
         int cy = (int) (py / CELL_SIZE);
         if (cx < 0 || cy < 0 || cx >= map.getWidth() || cy >= map.getHeight()) return;
         GridCell cell = map.getCell(cx, cy);
-        cell.setPassable(!cell.isPassable());
+        if (!mutateVisibility(() -> cell.setPassable(!cell.isPassable()))) return;
         renderCanvas();
     }
 
@@ -1428,7 +1441,7 @@ public class MapEditorScene extends BaseScene {
         if (cx < 0 || cy < 0 || cx >= map.getWidth() || cy >= map.getHeight()) return;
         GridCell cell = map.getCell(cx, cy);
         if (cell.getTerrain() == brushTerrain) return;
-        cell.setTerrain(brushTerrain);
+        if (!mutateVisibility(() -> cell.setTerrain(brushTerrain))) return;
         renderCanvas();
     }
 
@@ -1636,11 +1649,14 @@ public class MapEditorScene extends BaseScene {
         }
     }
 
-    private boolean guardedBySightMutation(javafx.scene.input.MouseEvent event) {
-        return event.getTarget() == canvas && (currentTool == Tool.SIGHT || currentTool == Tool.CHARACTER_SIGHT)
-            && (event.getEventType() == javafx.scene.input.MouseEvent.MOUSE_PRESSED
-                ? event.getButton() == javafx.scene.input.MouseButton.PRIMARY
-                : event.isPrimaryButtonDown());
+    private boolean guardedByCellMutation(javafx.scene.input.MouseEvent event) {
+        if (event.getTarget() != canvas) return false;
+        if (event.getEventType() == javafx.scene.input.MouseEvent.MOUSE_PRESSED)
+            return event.getButton() == javafx.scene.input.MouseButton.PRIMARY
+                && (currentTool == Tool.SIGHT || currentTool == Tool.CHARACTER_SIGHT
+                    || currentTool == Tool.PASSABLE || currentTool == Tool.TERRAIN);
+        return event.isPrimaryButtonDown()
+            && (currentTool == Tool.SIGHT || currentTool == Tool.CHARACTER_SIGHT || currentTool == Tool.TERRAIN);
     }
 
     private void placeSelectedTokenAt(double px, double py) {

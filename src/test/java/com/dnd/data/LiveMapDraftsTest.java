@@ -611,6 +611,58 @@ public class LiveMapDraftsTest {
         group.getMemberKeys().clear();
     }
 
+    @Test public void pinOwnershipAndSavePreparationAreFailClosed() throws Exception {
+        var repos = new CampaignRepositories(temp.getRoot().toPath());
+        repos.maps().add(new GameMap("target", "Target", 1, 1));
+        var initial = new GameMap("world", "World", 2, 1);
+        initial.setWorldMap(true);
+        initial.linkMap("target", "Old", 0, 0);
+        repos.maps().add(initial);
+        repos.maps().add(new GameMap("other", "Other", 1, 1));
+        var draft = LiveMapDrafts.acquire(repos, "world");
+        var other = LiveMapDrafts.acquire(repos, "other");
+        var map = draft.map();
+        var pin = map.linkAt(0, 0);
+        var owner = new Object();
+        try {
+            var revision = repos.maps().loadForEditing("world").revision();
+            assertThrows(IllegalStateException.class, () -> repos.maps().saveDraft(map, revision));
+            assertEquals("Old", repos.maps().getById("world").linkAt(0, 0).getName());
+            assertThrows(IllegalStateException.class, draft::save);
+            assertEquals("Old", pin.getName());
+            onFx(() -> {
+                assertThrows(IllegalStateException.class, () -> pin.setName("bypass"));
+                assertThrows(IllegalStateException.class, () -> map.unlinkAt(0, 0));
+                assertThrows(IllegalStateException.class, () -> map.setInitiativePosition(
+                    new GameMap.InitiativePosition("hero", 2)));
+                assertThrows(IllegalStateException.class, () -> draft.mutateDuringSave(() -> pin.setX(1)));
+                assertThrows(IllegalStateException.class,
+                    () -> other.mutateVisibility(() -> other.map().getMapLinks().add(pin)));
+                var previous = map.getMapLinks();
+                draft.mutateVisibility(() -> {
+                    map.setMapLinks(java.util.List.of(pin, pin));
+                    assertThrows(IllegalStateException.class, previous::clear);
+                    map.getMapLinks().remove(pin);
+                });
+                draft.beforeSave(owner, () -> {
+                    draft.mutateDuringSave(() -> map.setInitiativePosition(new GameMap.InitiativePosition("hero", 2)));
+                    assertThrows(IllegalStateException.class, () -> draft.mutateVisibility(() -> pin.setX(1)));
+                });
+                draft.save();
+                assertEquals("Target", pin.getName());
+                assertEquals(2, map.getInitiativePosition().round());
+            });
+            var stored = repos.maps().getById("world");
+            assertEquals("Target", stored.linkAt(0, 0).getName());
+            assertEquals(2, stored.getInitiativePosition().round());
+        } finally {
+            draft.unlisten(owner);
+            draft.release();
+            other.release();
+        }
+        pin.setName("Detached");
+    }
+
     @Test public void conflictingExternalWriteDoesNotReplaceDraftOrDisk() throws Exception {
         Path root = temp.getRoot().toPath();
         var repos = new CampaignRepositories(root);

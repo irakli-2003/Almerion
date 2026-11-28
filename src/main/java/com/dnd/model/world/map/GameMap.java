@@ -47,6 +47,8 @@ public class GameMap implements Printable {
     private transient List<Drawing> guardedDrawings;
     @JsonIgnore
     private transient List<MapObjectGroup> guardedGroups;
+    @JsonIgnore
+    private transient List<MapPin> guardedMapLinks;
 
     static final class VisibilityGuard {
         private volatile Runnable check;
@@ -57,6 +59,7 @@ public class GameMap implements Printable {
         private final Map<Drawing, Boolean> drawingRollbacks = new IdentityHashMap<>();
         private final Map<MapObjectGroup, Integer> groups = new IdentityHashMap<>();
         private final Map<MapObjectGroup, Boolean> groupRollbacks = new IdentityHashMap<>();
+        private final Map<MapPin, Integer> pins = new IdentityHashMap<>();
         private final Map<GuardedMapObject, Boolean> rollbacks = new IdentityHashMap<>();
         private boolean mutating;
 
@@ -99,6 +102,15 @@ public class GameMap implements Printable {
                     groupIterator.remove();
                     group.detachVisibilityGuard(this, groupRollbacks.remove(group) != null);
                 } else group.commitAttachment();
+            }
+            var pinIterator = pins.entrySet().iterator();
+            while (pinIterator.hasNext()) {
+                var entry = pinIterator.next();
+                if (entry.getValue() == 0) {
+                    MapPin pin = entry.getKey();
+                    pinIterator.remove();
+                    pin.detachVisibilityGuard(this);
+                }
             }
             var layerIterator = layers.entrySet().iterator();
             while (layerIterator.hasNext()) {
@@ -251,6 +263,28 @@ public class GameMap implements Printable {
             for (MapObjectGroup group : groups.keySet()) group.commitAttachment();
         }
 
+        synchronized void attachPin(MapPin pin) {
+            if (pin == null) return;
+            Integer count = pins.get(pin);
+            if (count == null) {
+                pin.attachVisibilityGuard(this);
+                pins.put(pin, 1);
+            } else pins.put(pin, count + 1);
+        }
+
+        synchronized void detachPin(MapPin pin) {
+            if (pin == null) return;
+            Integer count = pins.get(pin);
+            if (count == null || count <= 0) throw new IllegalStateException("Map pin ownership is inconsistent.");
+            if (count == 1) {
+                if (mutating) pins.put(pin, 0);
+                else {
+                    pins.remove(pin);
+                    pin.detachVisibilityGuard(this);
+                }
+            } else pins.put(pin, count - 1);
+        }
+
         synchronized void attachPosition(Position position) {
             if (position == null) return;
             Integer count = positions.get(position);
@@ -283,7 +317,7 @@ public class GameMap implements Printable {
     public record InitiativePosition(String actorId, int round) { }
 
     public InitiativePosition getInitiativePosition() { return initiativePosition; }
-    public void setInitiativePosition(InitiativePosition value) { initiativePosition = value; }
+    public void setInitiativePosition(InitiativePosition value) { requireVisibilityMutation(); initiativePosition = value; }
 
     public String getMusicPlaylistId() {
         return musicPlaylistId;
@@ -388,23 +422,30 @@ public class GameMap implements Printable {
         List<MapLayer> ownedLayers = new ArrayList<>(layers);
         List<Drawing> ownedDrawings = new ArrayList<>(drawings);
         List<MapObjectGroup> ownedGroups = new ArrayList<>(groups);
-        attachGroups(ownedGroups, installed);
+        List<MapPin> ownedPins = new ArrayList<>(mapLinks);
+        attachPins(ownedPins, installed);
         try {
-            attachDrawings(ownedDrawings, installed);
+            attachGroups(ownedGroups, installed);
             try {
-                attachLayers(ownedLayers, installed);
+                attachDrawings(ownedDrawings, installed);
                 try {
-                    attachCells(ownedGrid, installed);
+                    attachLayers(ownedLayers, installed);
+                    try {
+                        attachCells(ownedGrid, installed);
+                    } catch (RuntimeException | Error failure) {
+                        for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+                        throw failure;
+                    }
                 } catch (RuntimeException | Error failure) {
-                    for (MapLayer layer : ownedLayers) installed.detachLayer(layer);
+                    for (Drawing drawing : ownedDrawings) installed.detachDrawing(drawing, true);
                     throw failure;
                 }
             } catch (RuntimeException | Error failure) {
-                for (Drawing drawing : ownedDrawings) installed.detachDrawing(drawing, true);
+                for (MapObjectGroup group : ownedGroups) installed.detachGroup(group, true);
                 throw failure;
             }
         } catch (RuntimeException | Error failure) {
-            for (MapObjectGroup group : ownedGroups) installed.detachGroup(group, true);
+            for (MapPin pin : ownedPins) installed.detachPin(pin);
             throw failure;
         }
         installed.commitAttachments();
@@ -414,10 +455,12 @@ public class GameMap implements Printable {
         layers = ownedLayers;
         drawings = ownedDrawings;
         groups = ownedGroups;
+        mapLinks = ownedPins;
         guardedGrid = guardedGrid(ownedGrid, installed);
         guardedLayers = new LayerView(ownedLayers, installed);
         guardedDrawings = new DrawingView(ownedDrawings, installed);
         guardedGroups = new GroupView(ownedGroups, installed);
+        guardedMapLinks = new PinView(ownedPins, installed);
         visibilityMutationGuard = installed;
         return new MutationGuard() {
             @Override public void begin() { installed.beginMutation(); }
@@ -431,12 +474,14 @@ public class GameMap implements Printable {
                         guardedLayers = null;
                         guardedDrawings = null;
                         guardedGroups = null;
+                        guardedMapLinks = null;
                         for (List<GridCell> row : grid)
                             if (row != null) for (GridCell cell : row)
                                 if (cell != null) cell.detachVisibilityGuard(installed);
                         for (MapLayer layer : layers) installed.detachLayer(layer);
                         for (Drawing drawing : drawings) installed.detachDrawing(drawing, false);
                         for (MapObjectGroup group : groups) installed.detachGroup(group, false);
+                        for (MapPin pin : mapLinks) installed.detachPin(pin);
                     }
                 }
             }
@@ -645,8 +690,75 @@ public class GameMap implements Printable {
         }
     }
 
-    public List<MapPin> getMapLinks() { return mapLinks; }
-    public void setMapLinks(List<MapPin> mapLinks) { this.mapLinks = mapLinks != null ? mapLinks : new ArrayList<>(); }
+    public List<MapPin> getMapLinks() {
+        VisibilityGuard guard = visibilityMutationGuard;
+        return guard != null && guard.active() ? guardedMapLinks : mapLinks;
+    }
+
+    public void setMapLinks(List<MapPin> mapLinks) {
+        requireVisibilityMutation();
+        VisibilityGuard guard = visibilityMutationGuard;
+        List<MapPin> replacement = mapLinks == null ? new ArrayList<>()
+            : guard == null ? mapLinks : new ArrayList<>(mapLinks);
+        if (guard != null) {
+            attachPins(replacement, guard);
+            for (MapPin pin : this.mapLinks) guard.detachPin(pin);
+            guardedMapLinks = new PinView(replacement, guard);
+        }
+        this.mapLinks = replacement;
+    }
+
+    private static void attachPins(List<MapPin> pins, VisibilityGuard guard) {
+        int attached = 0;
+        try {
+            for (MapPin pin : pins) {
+                guard.attachPin(pin);
+                attached++;
+            }
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < attached; i++) guard.detachPin(pins.get(i));
+            throw failure;
+        }
+    }
+
+    private final class PinView extends AbstractList<MapPin> implements RandomAccess {
+        private final List<MapPin> pins;
+        private final VisibilityGuard guard;
+        PinView(List<MapPin> pins, VisibilityGuard guard) { this.pins = pins; this.guard = guard; }
+        @Override public MapPin get(int index) { return pins.get(index); }
+        @Override public int size() { return pins.size(); }
+        private void requireCurrent() {
+            guard.requireMutation();
+            if (guard.active() && GameMap.this.mapLinks != pins)
+                throw new IllegalStateException("Map pin list view has been replaced.");
+        }
+        @Override public void add(int index, MapPin pin) {
+            requireCurrent();
+            if (guard.active()) guard.attachPin(pin);
+            try {
+                pins.add(index, pin);
+                modCount++;
+            } catch (RuntimeException | Error failure) {
+                if (guard.active()) guard.detachPin(pin);
+                throw failure;
+            }
+        }
+        @Override public MapPin set(int index, MapPin pin) {
+            requireCurrent();
+            MapPin previous = pins.get(index);
+            if (guard.active()) guard.attachPin(pin);
+            pins.set(index, pin);
+            if (guard.active()) guard.detachPin(previous);
+            return previous;
+        }
+        @Override public MapPin remove(int index) {
+            requireCurrent();
+            MapPin previous = pins.remove(index);
+            modCount++;
+            if (guard.active()) guard.detachPin(previous);
+            return previous;
+        }
+    }
 
     public Position getPartyPosition() { return partyPosition; }
     public void setPartyPosition(Position partyPosition) { this.partyPosition = partyPosition; }
@@ -664,17 +776,19 @@ public class GameMap implements Printable {
 
     /** Links square {@code (x, y)} to {@code mapId}, replacing any link already there. */
     public MapPin linkMap(String mapId, String name, int x, int y) {
+        requireVisibilityMutation();
         requireInBounds(x, y);
         if (mapId == null || mapId.isBlank()) throw new IllegalArgumentException("Choose a map to link to.");
         if (mapId.equals(id)) throw new IllegalArgumentException("A map can't lead to itself.");
-        mapLinks.removeIf(link -> link.getX() == x && link.getY() == y);
+        getMapLinks().removeIf(link -> link.getX() == x && link.getY() == y);
         MapPin link = new MapPin(mapId, name, x, y);
-        mapLinks.add(link);
+        getMapLinks().add(link);
         return link;
     }
 
     public boolean unlinkAt(int x, int y) {
-        return mapLinks.removeIf(link -> link.getX() == x && link.getY() == y);
+        requireVisibilityMutation();
+        return getMapLinks().removeIf(link -> link.getX() == x && link.getY() == y);
     }
 
     /** Puts the party marker on square {@code (x, y)}. */

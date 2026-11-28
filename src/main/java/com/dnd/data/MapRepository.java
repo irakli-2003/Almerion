@@ -170,7 +170,9 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
                     if (getById(pin.getMapId()) == null || Objects.equals(pin.getMapId(), map.getId()))
                         throw new IllegalArgumentException("Choose a map to link to.");
                 }
-                refreshPinNames(map);
+                var names = names();
+                if (pinNamesNeedRefresh(map, names))
+                    throw new IllegalStateException("Map names changed during save. The draft is retained; try again.");
             }
             try {
                 JsonNode catalogue = mapMapper.readTree(mapPath.toFile());
@@ -343,11 +345,21 @@ public class MapRepository extends JsonRepository<GameMap, MapCatalog> {
     }
 
     public void refreshPinNames(GameMap map) {
-        var names = names();
+        refreshPinNames(map, names());
+    }
+
+    public void refreshPinNames(GameMap map, java.util.Map<String, String> names) {
         for (var pin : map.getMapLinks()) {
             String name = names.get(pin.getMapId());
-            if (name != null && !name.isBlank()) pin.setName(name);
+            if (name != null && !name.isBlank() && !Objects.equals(name, pin.getName())) pin.setName(name);
         }
+    }
+
+    public boolean pinNamesNeedRefresh(GameMap map, java.util.Map<String, String> names) {
+        return map.getMapLinks().stream().anyMatch(pin -> {
+            String name = names.get(pin.getMapId());
+            return name != null && !name.isBlank() && !Objects.equals(name, pin.getName());
+        });
     }
 
     public java.util.Map<String, String> names() {

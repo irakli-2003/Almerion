@@ -306,6 +306,11 @@ the boundary. Covered mutations, previews, saves, recovery copies, exports and
 releases reject reentrant visibility operations; draft change notifications must
 run on the JavaFX thread. The boundary serializes covered mutations and preview
 calculations on its own lock, not the entire mutable map API.
+Save preparation permits `Draft.mutateDuringSave` only during an active save
+on the JavaFX thread; it does not permit a nested save or ordinary mutation operation.
+World pin names are prepared before the final raw revision check, then checked
+again at write time. If target names change in between, saving fails and retains
+the draft. A save from another thread fails if it needs such a guarded update.
 
 While a draft is open or retained, its `GameMap` guards grid replacement and
 repair, dimension setters, and placement, movement and removal methods: callers
@@ -335,7 +340,10 @@ Drawing lists and point inputs are copied on attachment, and drawings cannot
 belong to two live drafts. Group list edits, properties and member keys also
 require the boundary; editor grouping, ungrouping and cascading deletion use it.
 Group and member-list inputs are copied on attachment, and cross-draft group
-ownership is rejected. Objects, layers, drawings and groups removed during a
+ownership is rejected. Map-link lists and pin properties are guarded; editor
+placement, movement and deletion and battle name refresh use the boundary.
+The map's initiative position is guarded, including battle publication and its
+save hook. Objects, layers, drawings, groups and pins removed during a
 mutation remain guarded until it ends, so
 movement and rewind cannot expose a temporarily unguarded token. Draft grid,
 row and occupant list views reject direct edits, even inside the boundary;
@@ -351,7 +359,7 @@ separate repository-loaded map forms and CLI pages do not share the draft and
 their persistent writes are guarded. Passability, terrain and cell effects do
 not currently change this coordinate calculation, although their assignments
 are guarded for shared-draft consistency. Shared-save safety is broader:
-map links, initiative, sheet/combat state and mutable nested
+party position, sheet/combat state and mutable nested
 objects (including effect and item internals) can still bypass this boundary.
 An unowned object or position is not guarded until inserted. Ownership here is
 not a complete player-map mutation feed; future writers and other editor/battle

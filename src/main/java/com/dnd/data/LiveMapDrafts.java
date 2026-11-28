@@ -123,6 +123,7 @@ public final class LiveMapDrafts {
         private boolean visibilityActive;
         private boolean visibilityOperation;
         private boolean visibilityMutation;
+        private boolean savePreparation;
         private JsonNode baseline;
         private JsonNode expected;
         private int references;
@@ -213,6 +214,26 @@ public final class LiveMapDrafts {
             }
         }
 
+        /** Runs a guarded save-hook update without starting a nested draft operation. */
+        public void mutateDuringSave(Runnable mutation) {
+            requireVisibilityThread();
+            synchronized (visibilityLock) {
+                if (!savePreparation || visibilityMutation)
+                    throw new IllegalStateException("A save-time mutation requires an active save preparation.");
+                visibilityMutation = true;
+                mapMutationGuard.begin();
+                try {
+                    Objects.requireNonNull(mutation).run();
+                } finally {
+                    try {
+                        mapMutationGuard.end();
+                    } finally {
+                        visibilityMutation = false;
+                    }
+                }
+            }
+        }
+
         private void beginVisibilityOperation() {
             synchronized (visibilityLock) {
                 if (visibilityOperation)
@@ -291,7 +312,17 @@ public final class LiveMapDrafts {
             try {
                 invalidateVisibility();
                 requireCurrent();
-                for (Runnable hook : new ArrayList<>(saveHooks.values())) hook.run();
+                synchronized (visibilityLock) { savePreparation = true; }
+                try {
+                    for (Runnable hook : new ArrayList<>(saveHooks.values())) hook.run();
+                    if (map.isWorldMap()) {
+                        var names = repos.maps().names();
+                        if (repos.maps().pinNamesNeedRefresh(map, names))
+                            mutateDuringSave(() -> repos.maps().refreshPinNames(map, names));
+                    }
+                } finally {
+                    synchronized (visibilityLock) { savePreparation = false; }
+                }
                 if (SAVING.get() != null) throw new IllegalStateException("A shared map save is already in progress.");
                 SAVING.set(new SavePermit(this));
                 try {

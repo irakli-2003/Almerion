@@ -807,6 +807,37 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void sharedSaveHookPersistsBattleInitiativeAndRejectsConflict() throws Exception {
+        runBattle((battle, map, stage) -> {
+            button(stage, "Next Turn ▸").fire();
+            var tracker = (com.dnd.model.combat.InitiativeTracker) field(battle, "initiative");
+            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
+            assertThrows(IllegalStateException.class,
+                () -> map.setInitiativePosition(new GameMap.InitiativePosition("other", 9)));
+            tracker.restore(tracker.current(), 7);
+            var expected = tracker.position();
+            draft.save();
+            assertEquals(expected, map.getInitiativePosition());
+            assertEquals(expected, new CampaignRepositories(temp.getRoot().toPath()).maps()
+                .getById("arena").getInitiativePosition());
+            var file = new com.dnd.data.CampaignPaths(temp.getRoot().toPath()).mapsFile();
+            byte[] original = java.nio.file.Files.readAllBytes(file);
+            var mapper = com.dnd.data.JsonMappers.create();
+            var tree = mapper.readTree(original);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("maps").get(0)).put("name", "External");
+            java.nio.file.Files.write(file, mapper.writeValueAsBytes(tree));
+            tracker.restore(tracker.current(), 8);
+            try {
+                assertThrows(IllegalStateException.class, draft::save);
+                assertEquals(expected, map.getInitiativePosition());
+            } finally {
+                java.nio.file.Files.write(file, original);
+            }
+            draft.save();
+            assertEquals(8, map.getInitiativePosition().round());
+        });
+    }
+
     @Test public void closingBattleResumesCurrentTurnWithoutStartingItAgain() throws Exception {
         runBattle((battle, map, stage) -> {
             var tracker = (com.dnd.model.combat.InitiativeTracker) field(battle, "initiative");

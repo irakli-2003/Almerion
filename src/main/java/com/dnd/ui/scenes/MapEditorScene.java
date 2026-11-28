@@ -86,6 +86,8 @@ public class MapEditorScene extends BaseScene {
     private ContextMenu tokenMenu;
     private MapPin selectedPin;
     private boolean draggingPin;
+    private int pinDragStartX;
+    private int pinDragStartY;
 
     // Resize state, anchored on the fixed opposite corner. Applies to layers, drawings and groups.
     private boolean resizeActive = false;
@@ -234,6 +236,13 @@ public class MapEditorScene extends BaseScene {
         draft.listen(this, () -> {
             receivingSharedChange = true;
             try {
+                if (selectedPin != null && !map.getMapLinks().contains(selectedPin)) {
+                    selectedPin = null;
+                    draggingPin = false;
+                } else if (draggingPin && selectedPin != null
+                        && (selectedPin.getX() != pinDragStartX || selectedPin.getY() != pinDragStartY)) {
+                    draggingPin = false;
+                }
                 if (selectedToken != null && !containsToken(selectedToken)) selectedToken = null;
                 if (draggingToken != null && (!containsToken(draggingToken)
                         || draggingToken.getPosition().getX() != tokenDragStartX
@@ -941,11 +950,12 @@ public class MapEditorScene extends BaseScene {
 
     private void removePin() {
         if (selectedPin == null) return;
+        MapPin pin = selectedPin;
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
-            "Remove " + selectedPin.getName() + " from this map?", ButtonType.OK, ButtonType.CANCEL);
+            "Remove " + pin.getName() + " from this map?", ButtonType.OK, ButtonType.CANCEL);
         styleDialog(confirm);
         if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-        map.unlinkAt(selectedPin.getX(), selectedPin.getY());
+        if (!mutateVisibility(() -> map.getMapLinks().remove(pin))) return;
         selectedPin = null;
         renderCanvas();
     }
@@ -1195,6 +1205,8 @@ public class MapEditorScene extends BaseScene {
                         selectedPin = map.linkAt(tcx, tcy);
                         draggingPin = selectedPin != null;
                         if (draggingPin) {
+                            pinDragStartX = selectedPin.getX();
+                            pinDragStartY = selectedPin.getY();
                             renderCanvas();
                             break;
                         }
@@ -1274,13 +1286,17 @@ public class MapEditorScene extends BaseScene {
                 case OVAL -> { commitShapeIfDrawing(Drawing.Type.OVAL); refreshObjectsTree(); renderCanvas(); }
                 case SELECT -> {
                     if (draggingPin) {
-                        draggingPin = false;
                         int x = (int) (e.getX() / CELL_SIZE), y = (int) (e.getY() / CELL_SIZE);
-                        if (x >= 0 && y >= 0 && x < map.getWidth() && y < map.getHeight()
+                        if (selectedPin != null && map.getMapLinks().contains(selectedPin)
+                                && selectedPin.getX() == pinDragStartX && selectedPin.getY() == pinDragStartY
+                                && x >= 0 && y >= 0 && x < map.getWidth() && y < map.getHeight()
                                 && map.linkAt(x, y) == null) {
-                            selectedPin.setX(x);
-                            selectedPin.setY(y);
+                            if (!mutateVisibility(() -> {
+                                selectedPin.setX(x);
+                                selectedPin.setY(y);
+                            })) return;
                         }
+                        draggingPin = false;
                         renderCanvas();
                         break;
                     }
@@ -1687,7 +1703,8 @@ public class MapEditorScene extends BaseScene {
                 if (map.linkAt(cx, cy) != null) {
                     throw new IllegalArgumentException("That square already has a map token.");
                 }
-                selectedPin = map.linkMap(target.getId(), target.getName(), cx, cy);
+                if (!mutateVisibility(() -> selectedPin = map.linkMap(target.getId(), target.getName(), cx, cy)))
+                    return false;
                 renderCanvas();
                 return true;
             }

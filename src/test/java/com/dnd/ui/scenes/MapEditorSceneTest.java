@@ -118,6 +118,70 @@ public class MapEditorSceneTest {
         if (failure.get() != null) throw new AssertionError(failure.get());
     }
 
+    @Test public void worldPinMoveAndSaveRefreshNamesThroughDraft() throws Exception {
+        Path root = temp.getRoot().toPath();
+        CampaignRepositories repos = new CampaignRepositories(root);
+        repos.maps().add(new GameMap("castle", "Castle", 2, 2));
+        GameMap world = new GameMap("world", "World", 5, 5);
+        world.setWorldMap(true);
+        world.linkMap("castle", "Old name", 1, 1);
+        repos.maps().add(world);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            com.dnd.data.LiveMapDrafts.Draft draft = null;
+            try {
+                Platform.setImplicitExit(false);
+                UiSession session = new UiSession(null, null, stage) {
+                    @Override public Path campaignRoot() { return root; }
+                };
+                session.setActiveMapId("world");
+                Scene scene = new MapEditorScene(session).build();
+                stage.setScene(scene);
+                stage.show();
+                scene.getRoot().applyCss();
+                scene.getRoot().layout();
+                draft = com.dnd.data.LiveMapDrafts.acquire(repos, "world");
+                var shared = draft.map();
+                var pin = shared.linkAt(1, 1);
+                assertThrows(IllegalStateException.class, () -> pin.setX(4));
+                assertThrows(IllegalStateException.class, () -> shared.getMapLinks().clear());
+                Canvas canvas = (Canvas) scene.lookup("#map-editor-canvas");
+                canvas.getOnMousePressed().handle(mouse(MouseEvent.MOUSE_PRESSED, 72, 72));
+                canvas.getOnMouseReleased().handle(mouse(MouseEvent.MOUSE_RELEASED, 120, 120));
+                assertSame(pin, shared.linkAt(2, 2));
+                draft.save();
+                var saved = repos.maps().getById("world").linkAt(2, 2);
+                assertEquals("Castle", saved.getName());
+                assertEquals("Castle", pin.getName());
+                var activeDraft = draft;
+                Platform.runLater(() -> {
+                    activeDraft.mutateVisibility(() -> shared.linkMap("castle", "Replacement", 2, 2));
+                    activeDraft.changed(new Object());
+                    new java.util.ArrayList<>(javafx.stage.Window.getWindows()).stream()
+                        .filter(w -> w != stage && w.isShowing())
+                        .map(w -> w.getScene().getRoot()).filter(n -> n instanceof DialogPane)
+                        .map(n -> (DialogPane) n).forEach(p -> ((Button) p.lookupButton(ButtonType.OK)).fire());
+                });
+                scene.getRoot().lookupAll(".button").stream()
+                    .filter(n -> n instanceof Button b && b.getText().equals("Remove Selected Token"))
+                    .map(n -> (Button) n).findFirst().orElseThrow().fire();
+                assertNotSame(pin, shared.linkAt(2, 2));
+                assertEquals("Replacement", shared.linkAt(2, 2).getName());
+                draft.save();
+            } catch (Throwable error) { failure.set(error); }
+            finally {
+                if (draft != null) draft.release();
+                stage.setScene(new Scene(new VBox()));
+                stage.close();
+                done.countDown();
+            }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
     @Test public void battleOpenedAfterEditorSavesTheWholeSharedDraftOnClose() throws Exception {
         Path root = temp.getRoot().toPath();
         CampaignRepositories repos = new CampaignRepositories(root);

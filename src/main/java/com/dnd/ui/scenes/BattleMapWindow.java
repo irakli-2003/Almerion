@@ -260,8 +260,11 @@ public class BattleMapWindow {
                 return;
             }
         }
-        draft.mutateVisibility(map::ensureGridSize);
-        repos.maps().refreshPinNames(map);
+        var pinNames = repos.maps().names();
+        draft.mutateVisibility(() -> {
+            map.ensureGridSize();
+            repos.maps().refreshPinNames(map, pinNames);
+        });
         syncFromSheets();
         seedSpeeds();
         knownTokens.addAll(allCreatures());
@@ -279,7 +282,9 @@ public class BattleMapWindow {
             if (!focused || !draftCurrent()) return;
             try {
                 stage.setTitle("Battle: " + map.getName());
-                repos.maps().refreshPinNames(map);
+                var names = repos.maps().names();
+                if (repos.maps().pinNamesNeedRefresh(map, names)
+                        && !mutateVisibility(() -> repos.maps().refreshPinNames(map, names))) return;
                 refreshChangedSheets();
                 render();
             } catch (RuntimeException e) {
@@ -453,7 +458,6 @@ public class BattleMapWindow {
                 initiativeActive = false;
                 initiative.restore(null, 1);
                 for (MapObject token : allCreatures()) TokenSupport.combatOf(token).getEncounterCasts().clear();
-                map.setInitiativePosition(null);
                 dirty = true;
                 publishTurns();
                 refreshAll();
@@ -3091,7 +3095,9 @@ public class BattleMapWindow {
     }
 
     private void prepareSharedSave() {
-        map.setInitiativePosition(initiativeActive ? initiative.position() : null);
+        var current = initiativeActive ? initiative.position() : null;
+        if (!java.util.Objects.equals(map.getInitiativePosition(), current))
+            draft.mutateDuringSave(() -> map.setInitiativePosition(current));
         pushAllToSheets();
     }
 
@@ -3099,7 +3105,7 @@ public class BattleMapWindow {
         if (!battleOpen) return;
         var current = initiativeActive ? initiative.position() : null;
         if (!java.util.Objects.equals(map.getInitiativePosition(), current)) {
-            map.setInitiativePosition(current);
+            if (!mutateVisibility(() -> map.setInitiativePosition(current))) return;
             dirty = true;
         }
         if (current == null || current.actorId() == null) {

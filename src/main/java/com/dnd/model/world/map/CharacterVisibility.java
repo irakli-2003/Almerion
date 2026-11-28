@@ -14,7 +14,12 @@ public final class CharacterVisibility {
 
     private CharacterVisibility() {}
 
-    public record Cell(int x, int y) {}
+    public record Cell(int x, int y) {
+        @Override public int hashCode() {
+            // The default 31*x+y clusters densely packed grid coordinates.
+            return x * 0x9e3779b9 ^ Integer.rotateLeft(y * 0x85ebca6b, 16);
+        }
+    }
 
     /** Overrides are scoped by the caller to one scene and character. */
     public record Overrides(Set<Cell> reveal, Set<Cell> hide) {

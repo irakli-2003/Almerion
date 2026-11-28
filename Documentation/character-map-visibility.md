@@ -111,7 +111,11 @@ never apply a result after the underlying state or authorization changes.
 
 The computation validates the whole grid and token identity, then casts rays
 within the bounded radius. Deltas are small when visibility changes little,
-but computation is not incremental; assess performance for large maps before
+but computation is not incremental. Cell hashing is mixed to avoid clustering
+dense visible grids. In one local synthetic 128-by-128 transparent map with
+radius 64, three warm calculations took roughly 12–18 ms after this change
+versus 591–644 ms before; this is not an end-to-end or production benchmark.
+Validate multiple viewers, large maps, rendering and network traffic before
 deployment. Coordinates alone are not a complete player-facing representation.
 
 ## Security boundaries for future integration

@@ -193,7 +193,7 @@ public class PlayerModeUiTest {
             var map = (VBox) content.getChildren().get(0);
             var sheet = (VBox) content.getChildren().getLast();
             assertTrue(map.getChildren().stream().anyMatch(n -> n instanceof Label l
-                && l.getText().equals("No map is shared at the moment")));
+                && l.getText().equals(com.dnd.security.FirebaseSessionSync.PROJECTOR_DISABLED)));
             var labels = sheet.lookupAll(".label").stream().filter(Label.class::isInstance)
                 .map(n -> ((Label) n).getText()).toList();
             assertTrue(labels.contains("Test Hero"));

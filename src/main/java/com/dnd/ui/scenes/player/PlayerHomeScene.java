@@ -9,17 +9,12 @@ import com.dnd.ui.SceneType;
 import com.dnd.ui.UiSession;
 import com.dnd.ui.scenes.BaseScene;
 import com.fasterxml.jackson.databind.JsonNode;
-import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
-
-import java.io.ByteArrayInputStream;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 public class PlayerHomeScene extends BaseScene {
     public PlayerHomeScene(UiSession uiSession) { super(uiSession); }
@@ -33,12 +28,9 @@ public class PlayerHomeScene extends BaseScene {
 
         VBox content = new VBox(18);
         content.setPadding(new Insets(20, 40, 40, 40));
-        Label mapState = body("No map is shared at the moment");
-        ImageView map = new ImageView();
-        map.setPreserveRatio(true);
-        map.setSmooth(true);
-        map.fitWidthProperty().bind(content.widthProperty().subtract(80));
-        VBox mapArea = new VBox(8, sectionLabel("Shared map"), mapState, map);
+        Label mapState = body(com.dnd.security.FirebaseSessionSync.PROJECTOR_DISABLED);
+        mapState.setWrapText(true);
+        VBox mapArea = new VBox(8, sectionLabel("Shared map"), mapState);
         mapArea.setMinHeight(240);
         VBox sheet = new VBox(12);
         content.getChildren().addAll(mapArea,
@@ -52,20 +44,9 @@ public class PlayerHomeScene extends BaseScene {
         Scene scene = wrapInScene(root);
         var sync = uiSession.getSession().getFirebaseSync();
         if (sync != null && !sync.isHost()) {
-            var executor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread thread = new Thread(r, "player-projector");
-                thread.setDaemon(true);
-                return thread;
-            });
-            final long[] lastFrame = {0};
             final String[] lastSnapshot = {null};
             javafx.animation.Timeline refresh = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
                 javafx.util.Duration.seconds(1), e -> {
-                    if (lastFrame[0] != 0 && System.nanoTime() - lastFrame[0] > TimeUnit.SECONDS.toNanos(15)) {
-                        map.setImage(null);
-                        mapState.setText("No map is shared at the moment");
-                        lastFrame[0] = 0;
-                    }
                     String latest = sync.getAppliedSnapshot();
                     if (latest != null && !latest.equals(lastSnapshot[0])) {
                         lastSnapshot[0] = latest;
@@ -74,41 +55,9 @@ public class PlayerHomeScene extends BaseScene {
                 }));
             refresh.setCycleCount(javafx.animation.Animation.INDEFINITE);
             refresh.play();
-            executor.scheduleWithFixedDelay(() -> {
-                try {
-                    byte[] frame = sync.pullProjector();
-                    Platform.runLater(() -> {
-                        if (executor.isShutdown()) return;
-                        if (frame == null) {
-                            map.setImage(null);
-                            mapState.setText("No map is shared at the moment");
-                            lastFrame[0] = 0;
-                        } else {
-                            Image image = new Image(new ByteArrayInputStream(frame));
-                            if (image.isError()) {
-                                map.setImage(null);
-                                mapState.setText("Could not display the shared map.");
-                                lastFrame[0] = 0;
-                            } else {
-                                map.setImage(image);
-                                mapState.setText("");
-                                lastFrame[0] = System.nanoTime();
-                            }
-                        }
-                    });
-                } catch (RuntimeException error) {
-                    Platform.runLater(() -> {
-                        if (executor.isShutdown()) return;
-                        map.setImage(null);
-                        lastFrame[0] = 0;
-                        mapState.setText("No map is shared at the moment. Could not check the session: " + error.getMessage());
-                    });
-                }
-            }, 0, 3, TimeUnit.SECONDS);
             scene.windowProperty().addListener((o, oldWindow, newWindow) -> {
                 if (oldWindow != null && newWindow == null) {
                     refresh.stop();
-                    executor.shutdownNow();
                 }
             });
         }

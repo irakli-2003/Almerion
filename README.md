@@ -951,11 +951,11 @@ Open it from a map link in your notes, or with **Run Battle**.
   against the target's AC and adds the bonus damage.
 - **Rests:** **Short Rest** and **Long Rest** restore the party's features and resources.
 - **Terrain:** paint difficult ground, water or climbable areas. **Walls** toggles showing them.
-- **📽 Projector:** opens a clean copy of the map, without GM panels or health bars, for a
-  second screen. Selecting a player character in the GM view shares their blue remaining
-  movement grid; selecting a monster or NPC does not share its grid. In a hosted online
-  session, the same player-facing image appears above the character sheet. **Esc** closes
-  the projector and stops sharing.
+- **📽 Projector:** opens the **entire map without fog of war** on a local second screen,
+  after a confirmation warning. Hidden areas and tokens are visible. Selecting a player
+  character shows their blue remaining movement grid; selecting a monster or NPC does not.
+  Online map sharing is disabled until individual fog-of-war views are available. **Esc**
+  closes the projector.
 - **⚔ Combat Music** and **Map Music:** see [Music](#14-music-and-sound).
 
 ---
@@ -1279,7 +1279,7 @@ the form stays open so you can correct the settings or retry.
 | **An OGG or FLAC file won't add** | Convert it to MP3 or M4A first. |
 | **The update failed** | The app tries again next start. You can also install the latest `.exe` from the [releases page](https://github.com/irakli-2003/Almerion/releases/latest). |
 | **SmartScreen blocks the installer** | Click **More info → Run anyway**. |
-| **The projector shows on the wrong screen** | Drag the *Battle Map - Players* window to the second screen and maximise it. |
+| **The projector shows on the wrong screen** | Drag the *Battle Map - Full Map (No Fog of War)* window to the second screen and maximise it. |
 | **A field shows `(missing)`** | The entry it pointed to was deleted. Pick a new one or leave it. |
 
 ---

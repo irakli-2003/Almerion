@@ -402,8 +402,8 @@ public class BattleMapWindow {
             }),
             tool("Zoom -", "Shrink the grid", () -> zoom(-8)),
             tool("Zoom +", "Enlarge the grid", () -> zoom(8)),
-            tool("📽 Projector", "Show only the map (no GM panels or health bars) on the second screen,"
-                + " for a projector. Set Windows to Extend with Win+P first.", this::toggleProjector)),
+            tool("📽 Projector", "Show the entire map without fog of war on a local second screen."
+                + " Set Windows to Extend with Win+P first.", this::toggleProjector)),
             toolGroup("🛏 PARTY",
             tool("Chat", "Open session chat", () -> SessionChatUi.show(owner)),
             tool("Rest...", "Give every player on the map a short or long rest", this::openPartyRestDialog)),
@@ -989,17 +989,24 @@ public class BattleMapWindow {
 
     private void toggleProjector() {
         if (projector == null) projector = new ProjectorWindow(uiSession.campaignRoot(),
-            () -> uiSession.getSession() == null ? null : uiSession.getSession().getFirebaseSync(), this::status);
+            () -> uiSession.getSession() == null ? null : uiSession.getSession().getFirebaseSync(),
+            message -> owner.showError("Could not remove an old shared map. Older clients may still see it.",
+                new IllegalStateException(message)));
         if (projector.isShowing()) {
             projector.close();
             status("Projector view closed.");
             return;
         }
+        Alert warning = new Alert(Alert.AlertType.CONFIRMATION,
+            "The local projector shows the entire map, including hidden areas and tokens. It has no fog of war. "
+                + "Online map sharing is disabled until individual fog of war is ready. Open the full map locally?");
+        warning.setTitle("Full map visibility");
+        warning.setHeaderText("Players can see the entire map");
+        owner.styleDialog(warning);
+        if (warning.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
         projector.update(map, decorations);
         projector.show(canvas.getScene().getWindow());
-        status(javafx.stage.Screen.getScreens().size() > 1
-            ? "Projector view is on the second screen. Players see only the map; press Esc there or this button again to close."
-            : "Only one screen found - the projector view opened as a window. Set Windows to Extend (Win+P) and reopen it.");
+        status("Local projector shows the entire map without fog of war. Online map sharing is disabled.");
     }
 
     private void showRoster() {

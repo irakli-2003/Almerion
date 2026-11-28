@@ -14,17 +14,13 @@ import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.stage.Window;
 
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Player-facing copy of the battle map for a projector or second monitor: only the map and
- * tokens, scaled to fill the screen, with no DM panels, health bars or selection outline.
+ * Unfiltered copy of the battle map for a local projector or second monitor.
  * Movement and ability range previews are mirrored only for player characters.
  */
 public class ProjectorWindow {
@@ -43,8 +39,6 @@ public class ProjectorWindow {
             t.setDaemon(true);
             return t;
         });
-    private final AtomicBoolean publishing = new AtomicBoolean();
-    private javafx.animation.Timeline sharing;
 
     public ProjectorWindow(Path campaignRoot) {
         this(campaignRoot, () -> null, message -> {});
@@ -70,7 +64,7 @@ public class ProjectorWindow {
             return;
         }
         stage = new Stage();
-        stage.setTitle("Battle Map - Players");
+        stage.setTitle("Battle Map - Full Map (No Fog of War)");
         Scene scene = new Scene(root, 1280, 720);
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) close();
@@ -91,11 +85,7 @@ public class ProjectorWindow {
         root.heightProperty().addListener((o, a, b) -> redraw());
         stage.show();
         redraw();
-        sharing = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
-            javafx.util.Duration.seconds(3), e -> shareFrame()));
-        sharing.setCycleCount(javafx.animation.Animation.INDEFINITE);
-        sharing.play();
-        shareFrame();
+        clearSharedFrame();
     }
 
     public void close() {
@@ -128,41 +118,11 @@ public class ProjectorWindow {
         renderer.render(canvas, map, decorations);
     }
 
-    private void shareFrame() {
-        var sync = online.get();
-        if (sync == null || !sync.isHost() || map == null || canvas.getWidth() <= 0
-            || canvas.getHeight() <= 0 || !publishing.compareAndSet(false, true)) return;
-        try {
-            double scale = Math.min(1, Math.min(640 / canvas.getWidth(), 360 / canvas.getHeight()));
-            var params = new javafx.scene.SnapshotParameters();
-            params.setTransform(javafx.scene.transform.Transform.scale(scale, scale));
-            var image = canvas.snapshot(params, null);
-            int width = (int) image.getWidth(), height = (int) image.getHeight();
-            int[] pixels = new int[width * height];
-            image.getPixelReader().getPixels(0, 0, width, height,
-                javafx.scene.image.PixelFormat.getIntArgbInstance(), pixels, 0, width);
-            publisher.execute(() -> {
-                try {
-                    BufferedImage png = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-                    png.setRGB(0, 0, width, height, pixels, 0, width);
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                    if (!javax.imageio.ImageIO.write(png, "png", bytes))
-                        throw new java.io.IOException("PNG encoder unavailable");
-                    sync.publishProjector(bytes.toByteArray());
-                } catch (RuntimeException | java.io.IOException error) {
-                    javafx.application.Platform.runLater(() -> reportError.accept("Projector sharing failed: " + error.getMessage()));
-                } finally {
-                    publishing.set(false);
-                }
-            });
-        } catch (RuntimeException error) {
-            publishing.set(false);
-            reportError.accept("Projector sharing failed: " + error.getMessage());
-        }
+    private void stopSharing() {
+        clearSharedFrame();
     }
 
-    private void stopSharing() {
-        if (sharing != null) sharing.stop();
+    private void clearSharedFrame() {
         var sync = online.get();
         if (sync != null && sync.isHost()) publisher.execute(() -> {
             try {

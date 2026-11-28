@@ -416,6 +416,7 @@ public class BattleMapWindowTest {
 
             var toggle = BattleMapWindow.class.getDeclaredMethod("toggleProjector");
             toggle.setAccessible(true);
+            Platform.runLater(() -> ((Button) dialogPane(stage).lookupButton(ButtonType.OK)).fire());
             toggle.invoke(battle);
             var projected = (com.dnd.ui.MapRenderer.Decorations) field(field(battle, "projector"), "decorations");
             assertEquals(1, projected.reachable[2][1]);
@@ -437,6 +438,23 @@ public class BattleMapWindowTest {
             canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 5.5 * cell, 5.5 * cell));
             render.invoke(battle);
             assertNull(projected.reachable);
+        });
+    }
+
+    @Test public void projectorWarnsBeforeShowingTheFullMap() throws Exception {
+        runBattle((battle, map, stage) -> {
+            var toggle = BattleMapWindow.class.getDeclaredMethod("toggleProjector");
+            toggle.setAccessible(true);
+            AtomicReference<String> warning = new AtomicReference<>();
+            Platform.runLater(() -> {
+                var pane = dialogPane(stage);
+                warning.set(pane.getContentText());
+                ((Button) pane.lookupButton(ButtonType.CANCEL)).fire();
+            });
+            toggle.invoke(battle);
+            assertTrue(warning.get().contains("entire map"));
+            assertTrue(warning.get().contains("no fog of war"));
+            assertFalse(((ProjectorWindow) field(battle, "projector")).isShowing());
         });
     }
 

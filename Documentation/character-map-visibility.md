@@ -144,6 +144,29 @@ exploration, authorize recipients, or make queued/asynchronous results safe.
 Do not treat its sequence as a transport protocol or send these events to
 players without the additional security and ordering work below.
 
+For an emulator-only example, the test-source `SyntheticVisibilityFixture`
+generates fixed 4×4 synthetic data using this lifecycle. Its JSON has `initial`
+and `moved` snapshots plus actual initial and movement coordinate deltas. It
+contains no tiles, artwork, campaign data, or publishing code. The movement
+reveals cell `2_0` and moves the synthetic `hero-a` token; an emulator may
+apply that cell and then the token as individual ordered updates. This fixture
+is not authorization, a production projection, or a transport contract.
+
+From the repository root in PowerShell, generate it with cached Maven
+dependencies. Compilation and the classpath file go to a new temporary folder,
+not the repository; the generator writes only JSON to standard output:
+
+```powershell
+$scratch = Join-Path $env:TEMP ("almerion-visibility-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $scratch | Out-Null
+mvn -q -o dependency:build-classpath "-Dmdep.outputFile=$scratch\classpath.txt" '-Dmdep.includeScope=test'
+if ($LASTEXITCODE -ne 0) { throw "Could not build the cached dependency classpath." }
+$deps = (Get-Content -Raw "$scratch\classpath.txt").Trim()
+javac -encoding UTF-8 -cp $deps -sourcepath 'src\main\java;src\test\java' -d $scratch 'src\test\java\com\dnd\model\world\map\SyntheticVisibilityFixture.java'
+if ($LASTEXITCODE -ne 0) { throw "Could not compile the fixture." }
+java -cp "$scratch;$deps" com.dnd.model.world.map.SyntheticVisibilityFixture
+```
+
 The computation validates the whole grid and token identity, then casts rays
 within the bounded radius. Deltas are small when visibility changes little,
 but computation is not incremental. Cell hashing is mixed to avoid clustering

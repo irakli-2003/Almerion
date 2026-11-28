@@ -4,11 +4,13 @@
 
 1. **Foundation implemented:** the GM map editor can classify sight per cell and
    configure a placed player token's range and reveal/hide overrides. The
-   calculation produces a separate current view and coordinate deltas.
-2. **Still needed:** change notifications from map, token, scene and GM actions;
-   player views and a secure live integration for both desktop and web. The
-   desktop LOS foundation calculates coordinate deltas but does not publish or
-   consume them. Existing desktop and CLI player renderers are not secure views.
+   calculation produces a separate current view and coordinate deltas. An
+   in-memory lifecycle can recompute on explicit notifications and invalidate
+   failed views; it is not connected to the editors or any player view.
+2. **Still needed:** wiring change notifications from map, token, scene and GM
+   actions; player views and a secure live integration for both desktop and web.
+   The desktop LOS foundation does not publish or consume safe views. Existing
+   desktop and CLI player renderers are not secure views.
 3. **Before any online map release:** establish authenticated session-to-character
    authorization and scene lifecycle; implement a GM-side, visibility-filtered
    player projection and a secure asset pipeline; then connect ordered,
@@ -119,6 +121,28 @@ require recomputation. On any failure, revoke the existing view instead of
 continuing to serve a stale snapshot. Mutable maps must be accessed under the
 same lock or on the same thread for the entire calculation and publication;
 never apply a result after the underlying state or authorization changes.
+
+`CharacterVisibilityLifecycle` provides that GM-side bookkeeping for one
+selected token. `activate` always emits a scoped full reset, even when reselecting
+the same IDs; `refresh` recomputes after an explicit notification and emits only
+changed coordinates, or nothing when visibility is unchanged. Calculation
+errors produce an explicit invalidation, discard the previous view, and require
+a full reset after repair. `invalidate` closes the view for scene closure or
+external errors. Events contain scope, a lifecycle-local monotonic sequence,
+coordinates or an invalidation reason; they contain no map or token objects.
+
+The caller supplies the shared map lock. Every mutation, lifecycle call, and
+synchronous consumption of its result must occur under that same lock; the
+lifecycle locks its own calls, but cannot protect writers or consumers that do
+not cooperate. Notify every affected lifecycle for map-wide changes, and the
+relevant lifecycle for token movement, settings or overrides. Replacing a map,
+changing scenes or selecting a different view requires `activate`; merely
+reusing IDs is not enough to identify a new scene. A failed external mutation
+must explicitly invalidate affected views before releasing the lock. The
+lifecycle does not observe mutations automatically, dispatch events, preserve
+exploration, authorize recipients, or make queued/asynchronous results safe.
+Do not treat its sequence as a transport protocol or send these events to
+players without the additional security and ordering work below.
 
 The computation validates the whole grid and token identity, then casts rays
 within the bounded radius. Deltas are small when visibility changes little,

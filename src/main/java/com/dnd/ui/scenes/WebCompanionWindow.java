@@ -256,7 +256,7 @@ public final class WebCompanionWindow {
         toggle.setDisable(true);
         message.setText("Starting...");
         owner.background(() -> CompanionHost.start(new CompanionHost.Context(Cloud.store(), Cloud::isOffline, campaignId,
-                campaignName, hostKey, CompanionHosting.webOrigin(CompanionHost.projectIdOf(Cloud.config().databaseUrl())),
+                campaignName, hostKey, CompanionHosting.webOrigin(Cloud.config().webOrigin(), CompanionHost.projectIdOf(Cloud.config().databaseUrl())),
                 campaignRoot),
             options, status -> Platform.runLater(this::renderStatus)), host -> {
             toggle.setDisable(false);

@@ -15,7 +15,12 @@ import java.util.Properties;
  * {@code data/auth/cloud.properties} next to the user's data and {@code -Ddnd.cloud.<key>}
  * system properties override them, and {@code -Ddnd.cloud=off} keeps everything local.
  */
-public record CloudConfig(boolean enabled, String databaseUrl, String rootPath, String apiKey, String authUrl) {
+public record CloudConfig(boolean enabled, String databaseUrl, String rootPath, String apiKey, String authUrl,
+                          String webOrigin) {
+
+    public CloudConfig(boolean enabled, String databaseUrl, String rootPath, String apiKey, String authUrl) {
+        this(enabled, databaseUrl, rootPath, apiKey, authUrl, "");
+    }
 
     public static CloudConfig load() {
         Properties props = new Properties();
@@ -32,7 +37,7 @@ public record CloudConfig(boolean enabled, String databaseUrl, String rootPath, 
                 // A broken override shouldn't stop the app from starting.
             }
         }
-        for (String key : new String[]{"databaseUrl", "rootPath", "apiKey", "authUrl", "enabled"}) {
+        for (String key : new String[]{"databaseUrl", "rootPath", "apiKey", "authUrl", "enabled", "webOrigin"}) {
             String sys = System.getProperty("dnd.cloud." + key);
             if (sys != null) props.setProperty(key, sys);
         }
@@ -43,7 +48,8 @@ public record CloudConfig(boolean enabled, String databaseUrl, String rootPath, 
             props.getProperty("databaseUrl", "").trim(),
             props.getProperty("rootPath", "sessions/dnd-directory").trim(),
             props.getProperty("apiKey", "").trim(),
-            props.getProperty("authUrl", "https://identitytoolkit.googleapis.com/v1").trim());
+            props.getProperty("authUrl", "https://identitytoolkit.googleapis.com/v1").trim(),
+            props.getProperty("webOrigin", "").trim());
     }
 
     /** True when Firebase Authentication can send verification / reset emails. */

@@ -6,7 +6,7 @@ A GM hosting a campaign in the desktop app can let players watch a **read-only l
 
 ```mermaid
 flowchart LR
-  W[Fixed web origin, e.g. https://&lt;project&gt;.web.app] -- sign-in page and client --> P
+  W[Fixed web origin, https://almerion-tabletop.web.app] -- sign-in page and client --> P
   P[Player browser] -- HTTPS, CORS --> CF[Cloudflare tunnel]
   CF -- http 127.0.0.1:8787 --> S[CompanionServer in the GM's desktop app]
   S -- members, epochs, login records, admin gate --> F[(Firebase RTDB directory)]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - Firebase is used only for **sign-in identity** and the existing **campaign directory**.
-- **Sign-in and the player client live on one fixed, owner-controlled web origin** (planned: Firebase Hosting, `https://<projectId>.web.app`; not deployed). The GM's laptop serves **only** the API, the stream and tiles, never a page, script or Firebase config. A GM therefore cannot ship a modified sign-in page that captures a player's Firebase tokens.
+- **Sign-in and the player client live on one fixed, owner-controlled web origin** (Firebase Hosting, `https://almerion-tabletop.web.app`). The GM's laptop serves **only** the API, the stream and tiles, never a page, script or Firebase config. A GM therefore cannot ship a modified sign-in page that captures a player's Firebase tokens.
 - The player's Firebase ID token **never leaves the browser**. The host only ever sees a single-use nonce that the player wrote to the directory under its own sign-in (see *Login*).
 - Map data never goes to Firebase. It is computed in the desktop app (`CharacterVisibility`) and streamed directly from the GM's laptop.
 - The code lives in `com.dnd.web`, which has no JavaFX dependency. A later headless mode (`--host`, not built yet) can reuse it unchanged.
@@ -186,7 +186,7 @@ data: {"reason":"revoked"}
 ### Origin, CORS and CSP
 
 - **Allowed hosts.** The server binds to `127.0.0.1` only. It accepts `Host` values of `127.0.0.1:<port>`, `localhost:<port>` and the published tunnel host; anything else gets 421.
-- **Web origin.** Exactly one browser origin may call the API: `webOrigin`, by default `https://<projectId>.web.app` (projectId from `cloud.properties` `databaseUrl`), overridable with `-Ddnd.companion.webOrigin=https://…` (https only). `http://127.0.0.1:<port>` or `http://localhost:<port>` is accepted only in synthetic/test mode.
+- **Web origin.** Exactly one browser origin may call the API: `webOrigin`: `webOrigin` from `cloud.properties` (`https://almerion-tabletop.web.app`), else `https://<projectId>.web.app` (projectId from `cloud.properties` `databaseUrl`), overridable with `-Ddnd.companion.webOrigin=https://…` (https only). `http://127.0.0.1:<port>` or `http://localhost:<port>` is accepted only in synthetic/test mode.
 - **Origin check.** A request with an `Origin` header must carry exactly `webOrigin`, otherwise `403 forbidden_origin` (no CORS headers). Requests without `Origin` are allowed only for `GET`/`HEAD` (non-browser tools). Fetch tiles with `fetch` and `Authorization`, not `<img src>`.
 - **CORS.** Allowed responses carry `Access-Control-Allow-Origin: <webOrigin>`, `Vary: Origin` and `Access-Control-Expose-Headers: Retry-After`. **No credentials**: no cookies, no `Access-Control-Allow-Credentials`; the session token travels only in `Authorization: Bearer`.
 - **Preflight.** `OPTIONS /api/v1/...` from `webOrigin` with `Access-Control-Request-Method` in `GET, POST, DELETE` and requested headers within `authorization, content-type` returns `204` with `Access-Control-Allow-Methods: GET, POST, DELETE`, `Access-Control-Allow-Headers: Authorization, Content-Type` and `Access-Control-Max-Age: 600`. Anything else returns `403 forbidden_origin`.

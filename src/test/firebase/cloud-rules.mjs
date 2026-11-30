@@ -256,7 +256,8 @@ await ok(set(owner, hostPath, null));
 // Companion logins: a player proves its identity to the host by writing the host's nonce; the ID token never leaves the browser.
 const loginPath = (key = "player", c = "campaign") => `${root}/companionLogins/${c}/${key}`;
 const nonce = "N".repeat(42) + "_";
-const login = (hostKey = "owner", value = nonce) => ({ nonce: value, hostKey, createdAt: { ".sv": "timestamp" } });
+const hostUrl = "https://quiet-river.trycloudflare.com";
+const login = (hostKey = "owner", value = nonce, url = hostUrl) => ({ nonce: value, hostKey, hostUrl: url, createdAt: { ".sv": "timestamp" } });
 await denied(set(player, loginPath(), login()));
 await ok(set(owner, hostPath, hostRecord("owner")));
 await ok(set(player, loginPath(), login()));
@@ -270,6 +271,15 @@ await denied(set(player, loginPath(), login("owner", "N".repeat(42) + "=")));
 await denied(set(player, loginPath(), { ...login(), extra: 1 }));
 await denied(set(player, loginPath(), { ...login(), createdAt: Date.now() - 600000 }));
 await denied(set(player, loginPath(), { nonce, hostKey: "owner" }));
+await denied(set(player, loginPath(), { nonce, hostKey: "owner", createdAt: { ".sv": "timestamp" } }));
+// A relaying host hands out the real host's nonce and hostKey, but the player writes the URL it actually called.
+await denied(set(player, loginPath(), login("owner", nonce, "https://evil-relay.trycloudflare.com")));
+await denied(set(player, loginPath(), login("owner", nonce, hostUrl + "/")));
+await denied(set(player, loginPath(), login("owner", nonce, 42)));
+await ok(set(owner, hostPath, hostRecord("owner", "https://next-river.trycloudflare.com")));
+await denied(set(player, loginPath(), login()));
+await ok(set(player, loginPath(), login("owner", nonce, "https://next-river.trycloudflare.com")));
+await ok(set(owner, hostPath, hostRecord("owner")));
 await denied(set(player, loginPath(), "string"));
 await ok(get(owner, loginPath()));
 await denied(get(dm, loginPath()));

@@ -179,14 +179,6 @@ public class CompanionPartsTest {
             "2026-01-01T00:00:00Z INF |  https://quiet-river-12.trycloudflare.com  |").orElseThrow());
         assertTrue(CloudflaredTunnel.quickUrl("INF Requesting new quick Tunnel on trycloudflare.com...").isEmpty());
         assertEquals("almerion-test", CompanionHost.projectIdOf("https://almerion-test-default-rtdb.firebaseio.com"));
-        var config = new CompanionServer.Config(0, "c", "C", "gm", null,
-            "https://demo-default-rtdb.europe-west1.firebasedatabase.app/", "AIzaSyDemoKey_123");
-        assertTrue(config.csp().contains("connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "
-            + "https://demo-default-rtdb.europe-west1.firebasedatabase.app wss://demo-default-rtdb.europe-west1.firebasedatabase.app;"));
-        var hostile = new CompanionServer.Config(0, "c", "C", "gm", null, "https://evil.example.com; script-src *", "bad key;");
-        assertNull(hostile.databaseUrl());
-        assertNull(hostile.apiKey());
-        assertEquals(CompanionServer.CSP, hostile.csp());
         assertEquals("cGMtMQ", CompanionWorld.publicId("pc-1").orElseThrow());
         assertEquals("pc-1", CompanionWorld.characterId("cGMtMQ").orElseThrow());
         assertTrue(CompanionWorld.characterId("cGMtMQ=").isEmpty());

@@ -170,9 +170,10 @@
           "$key": {
             ".read": "auth != null && auth.token.email_verified === true && data.child('hostKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val() && root.child('almerion-cloud/campaigns/'+$id+'/companionHost/hostKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val() && root.child('almerion-cloud/campaigns/'+$id+'/members').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).child('role').val() === 'DM'",
             ".write": "auth != null && auth.token.email_verified === true && ((root.child('almerion-cloud/accountKeys/'+auth.uid).val() === $key && root.child('almerion-cloud/campaigns/'+$id+'/members/'+$key+'/epoch').val() >= 1) || (!newData.exists() && data.child('hostKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val() && root.child('almerion-cloud/campaigns/'+$id+'/members').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).child('role').val() === 'DM'))",
-            ".validate": "newData.hasChildren(['nonce','hostKey','createdAt']) && newData.child('hostKey').val() === root.child('almerion-cloud/campaigns/'+$id+'/companionHost/hostKey').val() && root.child('almerion-cloud/campaigns/'+$id+'/members').child(newData.child('hostKey').val()).child('role').val() === 'DM'",
+            ".validate": "newData.hasChildren(['nonce','hostKey','hostUrl','createdAt']) && newData.child('hostKey').val() === root.child('almerion-cloud/campaigns/'+$id+'/companionHost/hostKey').val() && newData.child('hostUrl').val() === root.child('almerion-cloud/campaigns/'+$id+'/companionHost/url').val() && root.child('almerion-cloud/campaigns/'+$id+'/members').child(newData.child('hostKey').val()).child('role').val() === 'DM'",
             "nonce": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{43}$/)" },
             "hostKey": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "hostUrl": { ".validate": "newData.isString() && newData.val().length <= 200" },
             "createdAt": { ".validate": "newData.isNumber() && newData.val() === now" },
             "$other": { ".validate": false }
           }

@@ -64,9 +64,11 @@ public final class CompanionServer implements AutoCloseable {
     static final long CHALLENGE_MILLIS = 60_000;
     static final long CLOCK_SKEW_MILLIS = 30_000;
     static final int MAX_CHALLENGES = 512;
-    static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
-        + "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; "
-        + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    /** The host serves data, never pages or scripts. */
+    static final String CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    static final Set<String> CORS_METHODS = Set.of("GET", "POST", "DELETE");
+    static final Set<String> CORS_HEADERS = Set.of("authorization", "content-type");
+    private static final Pattern LOCAL_ORIGIN = Pattern.compile("http://(127\\.0\\.0\\.1|localhost):\\d{1,5}");
     private static final System.Logger LOG = System.getLogger(CompanionServer.class.getName());
     private static final Pattern STREAM = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/stream");
     private static final Pattern TILE = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/tiles/(\\d{1,3})/(\\d{1,3})\\.png");
@@ -78,48 +80,27 @@ public final class CompanionServer implements AutoCloseable {
             System.setProperty("sun.net.httpserver.maxReqTime", "30");
     }
 
-    /** Fixed settings for one hosting run. {@code bundleDir} may be null for a placeholder page. */
     /**
-     * {@code databaseUrl} and {@code apiKey} are the public Firebase web config; when set, the bundled client may
-     * read the campaign directory directly with the player's own Firebase sign-in.
+     * Fixed settings for one hosting run. {@code webOrigin} is the one owner-controlled site that serves sign-in and the
+     * player page; only it may call the API cross-origin. {@code synthetic} (tests and the local harness only) also
+     * accepts {@code http://127.0.0.1:<port>} or {@code http://localhost:<port>} for the web and public origins.
      */
-    public record Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir,
-                         String databaseUrl, String apiKey, String projectId) {
+    public record Config(int port, String campaignId, String campaignName, String hostKey, String webOrigin, boolean synthetic) {
         public Config {
             Objects.requireNonNull(campaignId);
             Objects.requireNonNull(hostKey);
             campaignName = Objects.toString(campaignName, "");
-            databaseUrl = databaseOrigin(databaseUrl);
-            apiKey = apiKey == null || !apiKey.matches("[A-Za-z0-9_-]{10,100}") ? null : apiKey;
-            projectId = projectId == null || !projectId.matches("[a-z0-9-]{1,64}") ? null : projectId;
+            webOrigin = origin(webOrigin, synthetic);
         }
 
-        public Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir,
-                      String databaseUrl, String apiKey) {
-            this(port, campaignId, campaignName, hostKey, bundleDir, databaseUrl, apiKey, null);
+        public Config(int port, String campaignId, String campaignName, String hostKey, String webOrigin) {
+            this(port, campaignId, campaignName, hostKey, webOrigin, false);
         }
 
-        public Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir) {
-            this(port, campaignId, campaignName, hostKey, bundleDir, null, null, null);
-        }
-
-        /** Content-Security-Policy for every response. */
-        String csp() {
-            String rtdb = databaseUrl == null ? "" : " " + databaseUrl + " wss://" + databaseUrl.substring("https://".length());
-            return CSP.replace("https://securetoken.googleapis.com;", "https://securetoken.googleapis.com" + rtdb + ";");
-        }
-
-        private static String databaseOrigin(String url) {
-            if (url == null || url.isBlank()) return null;
-            try {
-                URI uri = URI.create(url.trim());
-                String host = uri.getHost();
-                if (!"https".equals(uri.getScheme()) || host == null || uri.getPort() != -1 || uri.getUserInfo() != null
-                        || !host.matches("[a-z0-9-]+(\\.[a-z0-9-]+)*\\.(firebaseio\\.com|firebasedatabase\\.app)")) return null;
-                return "https://" + host;
-            } catch (IllegalArgumentException e) {
-                return null;
-            }
+        static String origin(String url, boolean synthetic) {
+            String value = Objects.toString(url, "").trim().toLowerCase(Locale.ROOT);
+            if (synthetic && LOCAL_ORIGIN.matcher(value).matches()) return value;
+            return CompanionHosting.normalizeOrigin(value);
         }
     }
 
@@ -174,10 +155,13 @@ public final class CompanionServer implements AutoCloseable {
 
     /** The https origin players use, e.g. from the tunnel; null while only local. */
     public void setPublicOrigin(String origin) {
-        publicOrigin = origin == null ? null : CompanionHosting.normalizeOrigin(origin);
+        publicOrigin = origin == null ? null : Config.origin(origin, config.synthetic());
     }
 
     public String publicOrigin() { return publicOrigin; }
+
+    /** The one site allowed to call the API from a browser. */
+    public String webOrigin() { return config.webOrigin(); }
 
     /** Publishes what every character sees now; open streams receive the difference. */
     public void publish(CompanionWorld next) {
@@ -289,12 +273,13 @@ public final class CompanionServer implements AutoCloseable {
         h.set("X-Content-Type-Options", "nosniff");
         h.set("Referrer-Policy", "no-referrer");
         h.set("X-Frame-Options", "DENY");
-        h.set("Content-Security-Policy", config.csp());
+        h.set("Content-Security-Policy", CSP);
+        h.set("Cache-Control", "no-store");
         if (path.length() > 2048 || !path.startsWith("/")) throw new HttpError(400, "bad_request", "Bad path.");
         checkHost(exchange);
+        if (method.equals("OPTIONS")) return preflight(exchange, path);
         checkOrigin(exchange, method);
-        if (!path.startsWith("/api/")) return serveStatic(exchange, method, path);
-        h.set("Cache-Control", "no-store");
+        if (!path.startsWith("/api/")) return landing(exchange, method, path);
         String ip = clientIp(exchange);
         if (!apiLimit.take(ip)) throw rateLimited();
         if (path.equals("/api/v1/info") && method.equals("GET")) return sendJson(exchange, 200, info());
@@ -332,14 +317,15 @@ public final class CompanionServer implements AutoCloseable {
         out.put("api", 1);
         out.put("campaignId", config.campaignId());
         out.put("campaignName", config.campaignName());
-        out.put("firebaseProjectId", config.projectId());
-        out.put("firebaseDatabaseUrl", config.databaseUrl());
-        out.put("firebaseApiKey", config.apiKey());
         out.put("hostKey", config.hostKey());
+        out.put("hostUrl", publicOrigin);
+        out.put("webOrigin", config.webOrigin());
         return out;
     }
 
     private ObjectNode challenge() {
+        String hostUrl = publicOrigin;
+        if (hostUrl == null) throw new HttpError(503, "host_offline", "This host isn't shared with players yet.");
         long now = clock.millis();
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
@@ -355,6 +341,7 @@ public final class CompanionServer implements AutoCloseable {
         out.put("expiresAt", expiresAt);
         out.put("campaignId", config.campaignId());
         out.put("hostKey", config.hostKey());
+        out.put("hostUrl", hostUrl);
         out.put("loginPath", "almerion-cloud/companionLogins/" + config.campaignId() + "/{accountKey}");
         return out;
     }
@@ -388,6 +375,7 @@ public final class CompanionServer implements AutoCloseable {
         }
         if (login == null || !MessageDigest.isEqual(login.nonce().getBytes(StandardCharsets.UTF_8), nonce.getBytes(StandardCharsets.UTF_8))
                 || !login.hostKey().equals(config.hostKey())
+                || publicOrigin == null || !login.hostUrl().equals(publicOrigin)
                 || login.createdAt() < expiry - CHALLENGE_MILLIS - CLOCK_SKEW_MILLIS || login.createdAt() > now + CLOCK_SKEW_MILLIS)
             throw new HttpError(401, "invalid_login", "That sign-in attempt could not be confirmed. Try again.");
         Member member = currentMember(() -> membership.freshByKey(accountKey));
@@ -532,23 +520,51 @@ public final class CompanionServer implements AutoCloseable {
         int port = port();
         String origin = publicOrigin;
         boolean ok = host.equals("127.0.0.1:" + port) || host.equals("localhost:" + port)
-            || (origin != null && host.equals(origin.substring("https://".length())));
+            || (origin != null && host.equals(origin.substring(origin.indexOf("://") + 3)));
         if (!ok) throw new HttpError(421, "forbidden_origin", "Unknown host.");
     }
 
+    /**
+     * Only the configured web origin may call the API from a browser. State-changing requests must name it; safe
+     * requests without an Origin (a typed URL, curl) carry no session and get no CORS grant.
+     */
     private void checkOrigin(HttpExchange exchange, String method) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
         boolean safe = method.equals("GET") || method.equals("HEAD");
         if (origin == null) {
-            if (!safe) throw new HttpError(403, "forbidden_origin", "Requests must come from the companion page.");
+            if (!safe) throw new HttpError(403, "forbidden_origin", "Requests must come from the Almerion companion site.");
             return;
         }
-        int port = port();
-        String lower = origin.toLowerCase(Locale.ROOT);
-        if (!(lower.equals("http://127.0.0.1:" + port) || lower.equals("http://localhost:" + port) || lower.equals(publicOrigin)))
-            throw new HttpError(403, "forbidden_origin", "Requests must come from the companion page.");
-        String site = exchange.getRequestHeaders().getFirst("Sec-Fetch-Site");
-        if ("cross-site".equalsIgnoreCase(site)) throw new HttpError(403, "forbidden_origin", "Cross-site request.");
+        if (!origin.toLowerCase(Locale.ROOT).equals(config.webOrigin()))
+            throw new HttpError(403, "forbidden_origin", "Requests must come from the Almerion companion site.");
+        allowCors(exchange.getResponseHeaders());
+    }
+
+    private void allowCors(Headers h) {
+        h.set("Access-Control-Allow-Origin", config.webOrigin());
+        h.set("Vary", "Origin");
+        h.set("Access-Control-Expose-Headers", "Retry-After");
+    }
+
+    private int preflight(HttpExchange exchange, String path) throws IOException {
+        Headers in = exchange.getRequestHeaders();
+        String origin = in.getFirst("Origin");
+        String requested = Objects.toString(in.getFirst("Access-Control-Request-Method"), "");
+        boolean headersOk = true;
+        for (String header : Objects.toString(in.getFirst("Access-Control-Request-Headers"), "").split(",")) {
+            String name = header.trim().toLowerCase(Locale.ROOT);
+            if (!name.isEmpty() && !CORS_HEADERS.contains(name)) headersOk = false;
+        }
+        if (origin == null || !origin.toLowerCase(Locale.ROOT).equals(config.webOrigin()) || !path.startsWith("/api/v1/")
+                || !CORS_METHODS.contains(requested) || !headersOk)
+            throw new HttpError(403, "forbidden_origin", "Requests must come from the Almerion companion site.");
+        readBody(exchange);
+        Headers h = exchange.getResponseHeaders();
+        allowCors(h);
+        h.set("Access-Control-Allow-Methods", String.join(", ", CORS_METHODS.stream().sorted().toList()));
+        h.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        h.set("Access-Control-Max-Age", "600");
+        return sendEmpty(exchange, 204);
     }
 
     private static String clientIp(HttpExchange exchange) {
@@ -590,51 +606,20 @@ public final class CompanionServer implements AutoCloseable {
         return new HttpError(429, "rate_limited", "Too many requests. Try again shortly.");
     }
 
-    // ── Static bundle ───────────────────────────────────────────────────────
+    // ── Landing ───────────────────────────────────────────────────────────────
 
-    private static final Map<String, String> TYPES = Map.ofEntries(
-        Map.entry("html", "text/html; charset=utf-8"), Map.entry("js", "text/javascript; charset=utf-8"),
-        Map.entry("mjs", "text/javascript; charset=utf-8"), Map.entry("css", "text/css; charset=utf-8"),
-        Map.entry("json", "application/json"), Map.entry("webmanifest", "application/manifest+json"),
-        Map.entry("png", "image/png"), Map.entry("svg", "image/svg+xml"), Map.entry("ico", "image/x-icon"),
-        Map.entry("webp", "image/webp"), Map.entry("jpg", "image/jpeg"), Map.entry("woff2", "font/woff2"),
-        Map.entry("woff", "font/woff"), Map.entry("txt", "text/plain; charset=utf-8"), Map.entry("map", "application/json"),
-        Map.entry("wasm", "application/wasm"));
-
-    private int serveStatic(HttpExchange exchange, String method, String rawPath) throws IOException {
+    /** Anything outside the API: a plain page pointing to the companion site. No scripts, no sign-in, no config. */
+    private int landing(HttpExchange exchange, String method, String path) throws IOException {
         if (!method.equals("GET") && !method.equals("HEAD")) throw new HttpError(405, "bad_request", "Method not allowed.");
-        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
-        String path = exchange.getRequestURI().getPath();
-        if (path == null || path.contains("..") || path.indexOf('\\') >= 0 || path.indexOf('\0') >= 0 || path.indexOf(':') >= 0
-                || rawPath.contains("%2e") || rawPath.contains("%2E") || rawPath.contains("%5c") || rawPath.contains("%5C"))
-            throw new HttpError(400, "bad_request", "Bad path.");
-        Path root = config.bundleDir();
-        if (root == null || !Files.isDirectory(root)) {
-            byte[] page = placeholder();
-            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-            exchange.sendResponseHeaders(200, method.equals("HEAD") ? -1 : page.length);
-            if (method.equals("GET")) exchange.getResponseBody().write(page);
-            return 200;
-        }
-        String relative = path.equals("/") ? "index.html" : path.substring(1);
-        Path file = TileRenderer.inside(root, relative);
-        String name = relative.substring(relative.lastIndexOf('/') + 1);
-        if (file == null && !name.contains(".")) file = TileRenderer.inside(root, "index.html");
-        if (file == null) throw new HttpError(404, "not_found", "Not found.");
-        String fileName = file.getFileName().toString();
-        String ext = fileName.contains(".") ? fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
-        exchange.getResponseHeaders().set("Content-Type", TYPES.getOrDefault(ext, "application/octet-stream"));
-        long size = Files.size(file);
-        exchange.sendResponseHeaders(200, method.equals("HEAD") ? -1 : size);
-        if (method.equals("GET")) Files.copy(file, exchange.getResponseBody());
-        return 200;
-    }
-
-    private byte[] placeholder() {
-        String name = config.campaignName().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-        return ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Almerion companion</title></head><body>"
-            + "<h1>Almerion companion</h1><p>" + name + "</p><p>The web companion page isn't installed on this host yet.</p>"
+        if (!path.equals("/")) throw new HttpError(404, "not_found", "Not found.");
+        String site = config.webOrigin();
+        byte[] page = ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Almerion live map host</title></head><body>"
+            + "<h1>Almerion live map host</h1><p>Open <a href=\"" + site + "\">" + site + "</a> to sign in and join.</p>"
             + "</body></html>").getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+        exchange.sendResponseHeaders(200, method.equals("HEAD") ? -1 : page.length);
+        if (method.equals("GET")) exchange.getResponseBody().write(page);
+        return 200;
     }
 
     // ── Responses ───────────────────────────────────────────────────────────

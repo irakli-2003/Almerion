@@ -34,7 +34,9 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import static com.dnd.web.CompanionFixtures.HOST_URL;
 import static com.dnd.web.CompanionFixtures.JSON;
+import static com.dnd.web.CompanionFixtures.WEB_ORIGIN;
 import static com.dnd.web.CompanionFixtures.member;
 import static com.dnd.web.CompanionFixtures.login;
 import static org.junit.Assert.*;
@@ -52,7 +54,6 @@ public class CompanionServerTest {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private CharacterAssignments assignments;
     private CompanionServer server;
-    private Path bundle;
     private Art art;
     private String base;
     private int clients;
@@ -68,14 +69,13 @@ public class CompanionServerTest {
         assignments.grant("alice", 1, PC1, "gm");
         assignments.grant("bob", 3, PC2, "gm");
         Path campaignRoot = temp.newFolder("campaign").toPath();
-        bundle = temp.newFolder("bundle").toPath();
-        Files.writeString(bundle.resolve("index.html"), "<!doctype html><title>companion</title>");
         Files.writeString(temp.getRoot().toPath().resolve("secret.txt"), "secret");
         art = new Art(campaignRoot, "map1.s1", List.of(new Layer(null, "#336699", 0, 0, 4, 4, 0, 1.0)));
-        server = new CompanionServer(new CompanionServer.Config(0, CAMPAIGN, "Test campaign", "gm", bundle),
+        server = new CompanionServer(new CompanionServer.Config(0, CAMPAIGN, "Test campaign", "gm", WEB_ORIGIN),
             new CompanionMembership(store, CAMPAIGN, () -> false, clock, 0),
             assignments, clock);
         server.start();
+        server.setPublicOrigin(HOST_URL);
         base = "http://127.0.0.1:" + server.port();
         server.publish(world(1));
     }
@@ -107,6 +107,16 @@ public class CompanionServerTest {
         login(store, clock, CAMPAIGN, "alice", wrongHost, "other-gm");
         assertError(attempt("alice", wrongHost), 401, "invalid_login");
         assertNull("a failed login is consumed", store.get("companionLogins/" + CAMPAIGN + "/alice"));
+
+        String relayed = challenge();
+        login(store, clock, CAMPAIGN, "alice", relayed, "gm", "https://evil-relay.trycloudflare.com");
+        assertError(attempt("alice", relayed), 401, "invalid_login");
+
+        String moved = challenge();
+        login(store, clock, CAMPAIGN, "alice", moved, "gm");
+        server.setPublicOrigin("https://next-river.trycloudflare.com");
+        assertError(attempt("alice", moved), 401, "invalid_login");
+        server.setPublicOrigin(HOST_URL);
 
         String wrongCampaign = challenge();
         login(store, clock, "other", "alice", wrongCampaign, "gm");
@@ -149,7 +159,7 @@ public class CompanionServerTest {
         String nonce = challenge();
         login(store, clock, CAMPAIGN, "alice", nonce, "gm");
         HttpRequest withIdToken = request("/api/v1/session", "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1aWQtYWxpY2UifQ.c2ln")
-            .header("Origin", base).header("Content-Type", "application/json")
+            .header("Origin", WEB_ORIGIN).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body("alice", nonce))).build();
         assertError(http.send(withIdToken, HttpResponse.BodyHandlers.ofString()), 400, "bad_request");
         assertError(get("/api/v1/session/challenge", null), 405, "bad_request");
@@ -328,7 +338,7 @@ public class CompanionServerTest {
         HttpRequest evil = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", "https://evil.example")
             .POST(HttpRequest.BodyPublishers.ofString(body("alice", "n".repeat(43)))).build();
         assertError(http.send(evil, HttpResponse.BodyHandlers.ofString()), 403, "forbidden_origin");
-        HttpRequest big = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", base)
+        HttpRequest big = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", WEB_ORIGIN)
             .POST(HttpRequest.BodyPublishers.ofString("x".repeat(CompanionServer.MAX_BODY + 1))).build();
         assertError(http.send(big, HttpResponse.BodyHandlers.ofString()), 413, "payload_too_large");
 
@@ -340,18 +350,79 @@ public class CompanionServerTest {
     }
 
     @Test
-    public void staticBundleCannotEscapeItsFolder() throws Exception {
+    public void hostServesNoPagesScriptsOrSignInConfig() throws Exception {
         String host = "Host: 127.0.0.1:" + server.port() + "\r\nConnection: close\r\n\r\n";
-        assertTrue(raw("GET / HTTP/1.1\r\n" + host).contains("companion"));
-        assertTrue(raw("GET /campaign/live HTTP/1.1\r\n" + host).contains("companion"));
-        for (String path : List.of("/../secret.txt", "/%2e%2e/secret.txt", "/..%5csecret.txt", "/a/../../secret.txt",
-                "/C:/Windows/win.ini")) {
+        String landing = raw("GET / HTTP/1.1\r\n" + host);
+        assertTrue(landing.startsWith("HTTP/1.1 200"));
+        assertTrue(landing.contains(WEB_ORIGIN));
+        assertFalse(landing.toLowerCase(java.util.Locale.ROOT).contains("<script"));
+        assertTrue(landing, landing.toLowerCase(java.util.Locale.ROOT).contains("content-security-policy: default-src 'none'"));
+        for (String path : List.of("/index.html", "/campaign/live", "/app.js", "/../secret.txt", "/%2e%2e/secret.txt",
+                "/..%5csecret.txt", "/a/../../secret.txt", "/C:/Windows/win.ini")) {
             String response = raw("GET " + path + " HTTP/1.1\r\n" + host);
             assertFalse(path, response.contains("secret\r\n") || response.endsWith("secret"));
             assertTrue(path + " -> " + response.lines().findFirst().orElse(""),
                 response.startsWith("HTTP/1.1 400") || response.startsWith("HTTP/1.1 404"));
         }
-        assertTrue(raw("GET /missing.js HTTP/1.1\r\n" + host).startsWith("HTTP/1.1 404"));
+        JsonNode info = JSON.readTree(get("/api/v1/info", null).body());
+        for (String field : List.of("firebaseApiKey", "firebaseDatabaseUrl", "firebaseProjectId", "apiKey", "databaseUrl"))
+            assertFalse(field, info.has(field));
+        assertEquals(HOST_URL, info.path("hostUrl").asText());
+        assertEquals(WEB_ORIGIN, info.path("webOrigin").asText());
+
+        server.setPublicOrigin(null);
+        assertError(post("/api/v1/session/challenge", null), 503, "host_offline");
+    }
+
+    @Test
+    public void corsAllowsOnlyTheConfiguredWebOrigin() throws Exception {
+        HttpResponse<String> pre = preflight("/api/v1/session", WEB_ORIGIN, "POST", "content-type");
+        assertEquals(204, pre.statusCode());
+        assertEquals(WEB_ORIGIN, pre.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertTrue(pre.headers().firstValue("Access-Control-Allow-Methods").orElse("").contains("POST"));
+        assertTrue(pre.headers().firstValue("Access-Control-Allow-Headers").orElse("").contains("Authorization"));
+        assertTrue(pre.headers().firstValue("Access-Control-Allow-Credentials").isEmpty());
+        assertEquals("Origin", pre.headers().firstValue("Vary").orElse(""));
+        assertEquals(204, preflight("/api/v1/characters", WEB_ORIGIN, "GET", "authorization").statusCode());
+
+        assertError(preflight("/api/v1/session", "https://evil.example", "POST", "content-type"), 403, "forbidden_origin");
+        assertError(preflight("/api/v1/session", base, "POST", "content-type"), 403, "forbidden_origin");
+        assertError(preflight("/api/v1/session", HOST_URL, "POST", "content-type"), 403, "forbidden_origin");
+        assertError(preflight("/api/v1/session", WEB_ORIGIN, "PUT", "content-type"), 403, "forbidden_origin");
+        assertError(preflight("/api/v1/session", WEB_ORIGIN, "POST", "content-type, x-steal"), 403, "forbidden_origin");
+        assertError(preflight("/", WEB_ORIGIN, "GET", ""), 403, "forbidden_origin");
+
+        HttpResponse<String> allowed = http.send(request("/api/v1/info", null).header("Origin", WEB_ORIGIN).GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, allowed.statusCode());
+        assertEquals(WEB_ORIGIN, allowed.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertTrue(allowed.headers().firstValue("Access-Control-Allow-Credentials").isEmpty());
+        assertTrue(allowed.headers().firstValue("Set-Cookie").isEmpty());
+        HttpResponse<String> plain = get("/api/v1/info", null);
+        assertTrue("no CORS grant without an Origin", plain.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+        for (String origin : List.of("https://evil.example", base, HOST_URL, "null", WEB_ORIGIN + ".evil.example")) {
+            HttpResponse<String> denied = http.send(request("/api/v1/info", null).header("Origin", origin).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertError(denied, 403, "forbidden_origin");
+            assertTrue(origin, denied.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+        }
+        HttpResponse<String> unauth = get("/api/v1/characters", "nope");
+        assertError(unauth, 401, "unauthenticated");
+        HttpResponse<String> corsError = http.send(request("/api/v1/characters", "nope").header("Origin", WEB_ORIGIN).GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertError(corsError, 401, "unauthenticated");
+        assertEquals("errors are readable by the site", WEB_ORIGIN, corsError.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+    }
+
+    @Test
+    public void webAndPublicOriginsAreStrict() {
+        assertEquals(WEB_ORIGIN, new CompanionServer.Config(0, "c", "C", "gm", " https://Almerion-Test.web.app/ ").webOrigin());
+        for (String bad : List.of("http://127.0.0.1:5173", "http://localhost:5173", "https://a.web.app/path", "", "*"))
+            assertThrows(bad, IllegalArgumentException.class, () -> new CompanionServer.Config(0, "c", "C", "gm", bad));
+        assertEquals("http://127.0.0.1:5173", new CompanionServer.Config(0, "c", "C", "gm", "http://127.0.0.1:5173", true).webOrigin());
+        assertThrows(IllegalArgumentException.class, () -> new CompanionServer.Config(0, "c", "C", "gm", "http://evil.example:80", true));
+        assertThrows(IllegalArgumentException.class, () -> server.setPublicOrigin("http://127.0.0.1:" + server.port()));
+        assertEquals("https://almerion-test.web.app", CompanionHosting.webOrigin("almerion-test"));
     }
 
     @Test
@@ -424,12 +495,13 @@ public class CompanionServerTest {
     }
 
     private String challenge() throws Exception {
-        HttpResponse<String> r = http.send(request("/api/v1/session/challenge", null).header("Origin", base)
+        HttpResponse<String> r = http.send(request("/api/v1/session/challenge", null).header("Origin", WEB_ORIGIN)
             .header("CF-Connecting-IP", nextClient()).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(r.body(), 200, r.statusCode());
         JsonNode out = JSON.readTree(r.body());
         assertEquals(CAMPAIGN, out.path("campaignId").asText());
         assertEquals("gm", out.path("hostKey").asText());
+        assertEquals(HOST_URL, out.path("hostUrl").asText());
         return out.path("nonce").asText();
     }
 
@@ -447,7 +519,7 @@ public class CompanionServerTest {
     }
 
     private HttpResponse<String> attempt(String json) throws Exception {
-        return http.send(request("/api/v1/session", null).header("Origin", base).header("Content-Type", "application/json")
+        return http.send(request("/api/v1/session", null).header("Origin", WEB_ORIGIN).header("Content-Type", "application/json")
             .header("CF-Connecting-IP", nextClient())
             .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -462,8 +534,14 @@ public class CompanionServerTest {
         return http.send(request(path, bearer).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private HttpResponse<String> preflight(String path, String origin, String method, String headers) throws Exception {
+        HttpRequest.Builder b = request(path, null).header("Origin", origin).header("Access-Control-Request-Method", method);
+        if (!headers.isEmpty()) b.header("Access-Control-Request-Headers", headers);
+        return http.send(b.method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> post(String path, String bearer) throws Exception {
-        return http.send(request(path, bearer).header("Origin", base).POST(HttpRequest.BodyPublishers.noBody()).build(),
+        return http.send(request(path, bearer).header("Origin", WEB_ORIGIN).POST(HttpRequest.BodyPublishers.noBody()).build(),
             HttpResponse.BodyHandlers.ofString());
     }
 

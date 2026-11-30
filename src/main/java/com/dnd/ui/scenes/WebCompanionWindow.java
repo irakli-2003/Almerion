@@ -26,7 +26,6 @@ import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
-import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -195,14 +194,6 @@ public final class WebCompanionWindow {
         own.setText(settings.getProperty("ownAddress", ""));
         TextField port = owner.textField("Port");
         port.setText(settings.getProperty("port", String.valueOf(CompanionServer.DEFAULT_PORT)));
-        TextField bundle = owner.textField("Web page folder (optional)");
-        bundle.setText(settings.getProperty("bundle", ""));
-        Button chooseBundle = owner.btn("Choose…", () -> {
-            DirectoryChooser chooser = new DirectoryChooser();
-            chooser.setTitle("Web companion page folder");
-            var dir = chooser.showDialog(stage);
-            if (dir != null) bundle.setText(dir.getAbsolutePath());
-        });
         VBox quick = new VBox(6, new HBox(8, cloudflared, locate, download), cloudflaredFound);
         Runnable modeChanged = () -> {
             quick.setVisible(mode.getValue() == CompanionHost.TunnelMode.QUICK_TUNNEL);
@@ -236,10 +227,8 @@ public final class WebCompanionWindow {
                 settings.setProperty("cloudflared", cloudflared.getText().trim());
                 settings.setProperty("ownAddress", own.getText().trim());
                 settings.setProperty("port", String.valueOf(portNumber));
-                settings.setProperty("bundle", bundle.getText().trim());
                 saveSettings(settings);
-                Path bundleDir = bundle.getText().isBlank() ? null : Path.of(bundle.getText().trim());
-                start(new CompanionHost.Options(portNumber, bundleDir, mode.getValue(), cloudflared.getText().trim(),
+                start(new CompanionHost.Options(portNumber, mode.getValue(), cloudflared.getText().trim(),
                     own.getText().trim()), map.getValue());
             } else {
                 toggle.setSelected(true);
@@ -257,7 +246,7 @@ public final class WebCompanionWindow {
         message.setMaxWidth(640);
         hosting.getChildren().setAll(
             labelled("Shared map", map), labelled("Players connect through", mode), quick, own,
-            labelled("Port", port), labelled("Web page", new HBox(8, bundle, chooseBundle)),
+            labelled("Port", port),
             new HBox(12, toggle, indicators), new HBox(8, link, copyLink), message);
         renderStatus();
     }
@@ -267,8 +256,8 @@ public final class WebCompanionWindow {
         toggle.setDisable(true);
         message.setText("Starting...");
         owner.background(() -> CompanionHost.start(new CompanionHost.Context(Cloud.store(), Cloud::isOffline, campaignId,
-                campaignName, hostKey, CompanionHost.projectIdOf(Cloud.config().databaseUrl()), campaignRoot,
-                Cloud.config().databaseUrl(), Cloud.config().apiKey()),
+                campaignName, hostKey, CompanionHosting.webOrigin(CompanionHost.projectIdOf(Cloud.config().databaseUrl())),
+                campaignRoot),
             options, status -> Platform.runLater(this::renderStatus)), host -> {
             toggle.setDisable(false);
             try {

@@ -54,7 +54,7 @@ public final class CompanionMembership {
      * A companion login record a player wrote with its own Firebase sign-in. Cloud rules only accept it from
      * the verified owner of {@code accountKey} while that account is a member, and only let the host DM read it.
      */
-    public record Login(String nonce, String hostKey, long createdAt) { }
+    public record Login(String nonce, String hostKey, String hostUrl, long createdAt) { }
 
     /** Reads and deletes the login record for {@code accountKey}, so it can be used at most once. */
     public synchronized Optional<Login> consumeLogin(String accountKey) {
@@ -66,9 +66,11 @@ public final class CompanionMembership {
         } catch (RuntimeException e) {
             throw new UnavailableException("The campaign directory can't be reached.");
         }
-        if (!node.path("nonce").isTextual() || !node.path("hostKey").isTextual() || !node.path("createdAt").canConvertToLong())
+        if (!node.path("nonce").isTextual() || !node.path("hostKey").isTextual() || !node.path("hostUrl").isTextual()
+                || !node.path("createdAt").canConvertToLong())
             return Optional.empty();
-        return Optional.of(new Login(node.path("nonce").asText(), node.path("hostKey").asText(), node.path("createdAt").asLong()));
+        return Optional.of(new Login(node.path("nonce").asText(), node.path("hostKey").asText(), node.path("hostUrl").asText(),
+            node.path("createdAt").asLong()));
     }
 
     /** Forces the next lookup to re-read the directory. */

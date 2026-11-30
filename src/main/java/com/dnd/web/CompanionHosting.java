@@ -56,6 +56,19 @@ public final class CompanionHosting {
         store.delete("campaigns/" + campaignId + "/companionHost");
     }
 
+    /**
+     * The single owner-controlled site that serves sign-in and the player page: Firebase Hosting's
+     * {@code https://<projectId>.web.app}, or an https origin set with {@code -Ddnd.companion.webOrigin}. Hosts
+     * never serve that page themselves, so a GM's laptop can't capture players' Firebase sign-in.
+     */
+    public static String webOrigin(String projectId) {
+        String override = System.getProperty("dnd.companion.webOrigin");
+        if (override != null && !override.isBlank()) return normalizeOrigin(override);
+        if (projectId == null || !projectId.matches("[a-z0-9-]{4,64}"))
+            throw new IllegalStateException("The companion site can't be worked out; set -Ddnd.companion.webOrigin.");
+        return "https://" + projectId + ".web.app";
+    }
+
     /** {@code https://host} without path, query or port; rejects anything else. */
     public static String normalizeOrigin(String url) {
         String value = url == null ? "" : url.trim().toLowerCase(java.util.Locale.ROOT);

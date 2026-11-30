@@ -26,13 +26,13 @@ public final class CompanionHost {
     /** How players reach the server. */
     public enum TunnelMode { QUICK_TUNNEL, OWN_ADDRESS, LOCAL_ONLY }
 
-    public record Options(int port, Path bundleDir, TunnelMode mode, String cloudflaredPath, String ownAddress) { }
+    public record Options(int port, TunnelMode mode, String cloudflaredPath, String ownAddress) { }
 
     public record Status(State server, State tunnel, String link, String message, List<CompanionServer.Viewer> viewers) { }
 
-    /** Everything that comes from the signed-in GM and the open campaign. */
+    /** Everything that comes from the signed-in GM and the open campaign. {@code webOrigin}: see {@link CompanionHosting#webOrigin}. */
     public record Context(CloudStore store, BooleanSupplier offline, String campaignId, String campaignName,
-                          String hostKey, String projectId, Path campaignRoot, String databaseUrl, String apiKey) { }
+                          String hostKey, String webOrigin, Path campaignRoot) { }
 
     private static volatile CompanionHost current;
     private static final int MAX_TUNNEL_RESTARTS = 5;
@@ -105,7 +105,7 @@ public final class CompanionHost {
         Clock clock = Clock.systemUTC();
         CompanionMembership membership = new CompanionMembership(context.store(), context.campaignId(), context.offline(), clock, 5_000);
         server = new CompanionServer(new CompanionServer.Config(options.port(), context.campaignId(), context.campaignName(),
-            context.hostKey(), options.bundleDir(), context.databaseUrl(), context.apiKey(), context.projectId()), membership, assignments, clock);
+            context.hostKey(), context.webOrigin()), membership, assignments, clock);
         serverState = State.STARTING;
         try {
             server.start();
@@ -157,7 +157,7 @@ public final class CompanionHost {
             link = origin;
             tunnelRestarts = 0;
             if (options.mode() == TunnelMode.QUICK_TUNNEL) tunnelState = State.RUNNING;
-            message = "Players can join from the campaign page or with this link.";
+            message = "Players sign in at " + context.webOrigin() + " and join from the campaign page.";
         } catch (CompanionHosting.NotAllowedException e) {
             message = e.getMessage();
             timer.execute(this::stop);

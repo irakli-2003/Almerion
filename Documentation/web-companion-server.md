@@ -6,7 +6,8 @@ A GM hosting a campaign in the desktop app can let players watch a **read-only l
 
 ```mermaid
 flowchart LR
-  P[Player browser] -- HTTPS --> CF[Cloudflare tunnel]
+  W[Fixed web origin, e.g. https://&lt;project&gt;.web.app] -- sign-in page and client --> P
+  P[Player browser] -- HTTPS, CORS --> CF[Cloudflare tunnel]
   CF -- http 127.0.0.1:8787 --> S[CompanionServer in the GM's desktop app]
   S -- members, epochs, login records, admin gate --> F[(Firebase RTDB directory)]
   P -- sign-in only --> A[Firebase Auth]
@@ -14,6 +15,7 @@ flowchart LR
 ```
 
 - Firebase is used only for **sign-in identity** and the existing **campaign directory**.
+- **Sign-in and the player client live on one fixed, owner-controlled web origin** (planned: Firebase Hosting, `https://<projectId>.web.app`; not deployed). The GM's laptop serves **only** the API, the stream and tiles, never a page, script or Firebase config. A GM therefore cannot ship a modified sign-in page that captures a player's Firebase tokens.
 - The player's Firebase ID token **never leaves the browser**. The host only ever sees a single-use nonce that the player wrote to the directory under its own sign-in (see *Login*).
 - Map data never goes to Firebase. It is computed in the desktop app (`CharacterVisibility`) and streamed directly from the GM's laptop.
 - The code lives in `com.dnd.web`, which has no JavaFX dependency. A later headless mode (`--host`, not built yet) can reuse it unchanged.
@@ -25,7 +27,7 @@ flowchart LR
 | App admin, and DM of the campaign | Turn hosting on. Publishes `campaigns/<id>/companionHost`. |
 | Any DM of the campaign | Assign or revoke characters for members, in the desktop window. |
 | Assigned member, signed in with a verified email | Read the stream and tiles of the characters assigned to them. |
-| Anyone else | Read `/api/v1/info` and the static bundle only. |
+| Anyone else | Read `/api/v1/info` and the script-free landing page only. |
 
 ### The admin gate (enforced by the rules, not the UI)
 
@@ -64,15 +66,15 @@ The desktop also checks the gate (`CompanionHosting.requireMayHost`) before it s
 
 Basics:
 
-- Same origin as the bundle, and there is no CORS.
+- Browsers call the API **cross-origin** from the fixed web origin (`webOrigin`). See *Origin, CORS and CSP*.
 - All JSON is UTF-8. Errors are `{"error": code, "message": text}`.
 - The base path is `/api/v1`.
 
 | Method and path | Auth | Response |
 |---|---|---|
-| `GET /info` | none | `{server:"almerion-companion", api:1, campaignId, campaignName, firebaseProjectId, firebaseDatabaseUrl\|null, firebaseApiKey\|null, hostKey}` |
-| `POST /session/challenge` | same-origin `Origin`, empty body | `{nonce, expiresAt, campaignId, hostKey, loginPath}` |
-| `POST /session` | JSON body `{accountKey, nonce}` (exactly these two keys), same-origin `Origin`, **no** `Authorization` header | `{token, expiresAt, accountKey, username, campaignId}` |
+| `GET /info` | none | `{server:"almerion-companion", api:1, campaignId, campaignName, hostKey, hostUrl\|null, webOrigin}` (no Firebase config) |
+| `POST /session/challenge` | `Origin: <webOrigin>`, empty body | `{nonce, expiresAt, campaignId, hostKey, hostUrl, loginPath}`; `503 host_offline` while no public URL is published |
+| `POST /session` | JSON body `{accountKey, nonce}` (exactly these two keys), `Origin: <webOrigin>`, **no** `Authorization` header | `{token, expiresAt, accountKey, username, campaignId}` |
 | `DELETE /session` | `Bearer <session token>` | `204` |
 | `GET /characters` | session | `{campaignId, characters:[{characterId, name, available}]}` |
 | `GET /characters/{characterId}/stream` | session | `text/event-stream` (see below) |
@@ -82,14 +84,15 @@ Basics:
 
 1. The client calls `POST /session/challenge`. The server returns a random 256-bit `nonce` (base64url, 43 characters), single use, valid 60 s, bound to the hosted campaign and host. At most 512 challenges are outstanding; the endpoint is rate-limited per client address.
 2. With its own Firebase sign-in, the client writes
-   `almerion-cloud/companionLogins/<campaignId>/<accountKey>` = `{nonce, hostKey, createdAt: {".sv": "timestamp"}}`
-   (`hostKey` from the challenge). Cloud rules accept the write only when:
+   `almerion-cloud/companionLogins/<campaignId>/<accountKey>` = `{nonce, hostKey, hostUrl, createdAt: {".sv": "timestamp"}}`.
+   **Take `campaignId`, `accountKey`, `hostKey` and `hostUrl` from what the client itself resolved in Firebase** (`campaigns/<id>/companionHost` of the campaign the player chose, and the exact `url` string it is calling), never from the challenge; only `nonce` comes from the host. If the challenge's values differ, stop. Cloud rules accept the write only when:
    - the writer is signed in with a verified email and `accountKeys/<auth.uid>` is `<accountKey>`;
    - `campaigns/<campaignId>/members/<accountKey>.epoch` is at least 1;
    - `hostKey` equals `campaigns/<campaignId>/companionHost/hostKey` and that account is a DM of the campaign (so hosting must be live);
+   - `hostUrl` equals `campaigns/<campaignId>/companionHost/url` exactly (string compare, at most 200 characters; no trailing slash). A host that relays another campaign's nonce or hostKey cannot make the record match its own URL;
    - `nonce` matches `^[A-Za-z0-9_-]{43}$`, `createdAt` is exactly the server timestamp, and there are no other fields.
    Only the host DM named in the record (and in `companionHost`) may read it, and only that host or the owner may delete it. Nobody can list `companionLogins/<campaignId>`.
-3. The client calls `POST /session` with `{accountKey, nonce}`. The server removes the nonce from its outstanding set (whatever the outcome), reads and deletes the record with the GM's own sign-in, and requires: the record's nonce equals the challenge, `hostKey` equals this host, `createdAt` is within the challenge window (±30 s clock skew), and then a fresh read of `campaigns/<id>/members/<key>` with `epoch ≥ 1`.
+3. The client calls `POST /session` with `{accountKey, nonce}`. The server removes the nonce from its outstanding set (whatever the outcome), reads and deletes the record with the GM's own sign-in, and requires: the record's nonce equals the challenge, `hostKey` equals this host, `hostUrl` equals this server's currently published public origin, `createdAt` is within the challenge window (±30 s clock skew), and then a fresh read of `campaigns/<id>/members/<key>` with `epoch ≥ 1`.
 
 A request that carries an `Authorization` header is rejected with `400 bad_request`: never send the ID token to a host. Failed logins consume the nonce; start again from step 1.
 
@@ -118,6 +121,7 @@ A request that carries an `Authorization` header is rejected with `400 bad_reque
 | 421 | — | Unknown `Host` |
 | 429 | `rate_limited` | Includes `Retry-After: 10` |
 | 503 | `unavailable` | Directory unreachable, or server stopping |
+| 503 | `host_offline` | Challenge requested while no public URL is published (tunnel down or local-only) |
 
 ### Stream
 
@@ -178,19 +182,16 @@ data: {"reason":"revoked"}
 - A request for a cell that is not visible gets 404, even if it was visible before.
 - `art` is a content version. Cache tiles in memory under `(streamId, x, y, art)`.
 
-### Origin, CSP and static bundle
+### Origin, CORS and CSP
 
-- **Allowed hosts.** The server binds to `127.0.0.1` only. It accepts `Host` values of `127.0.0.1:<port>`, `localhost:<port>` and the published tunnel host.
-- **Origin.** `Origin`, when present, must be the same as the host. `POST /session` requires it.
-- **Bundle.** The static web client is served from the configured bundle folder, with `index.html` as the fallback for extensionless paths.
-  - Traversal is rejected: `..`, `\`, `:`, NUL, and encoded dots or backslashes.
-  - If no bundle is configured, a placeholder page is served.
-- **CSP:**
-  `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com [<rtdb origin> wss://<rtdb host>]; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
-  - The RTDB origin is added only when the app's `cloud.properties` `databaseUrl` is a valid `*.firebaseio.com` or `*.firebasedatabase.app` URL.
-  - With the RTDB origin, the bundled client can read the directory (for example `userCampaigns`) with the player's own sign-in. `/info` exposes the same public config.
-  - Only email/password Firebase Auth fits this CSP. Google popup sign-in would need extra origins.
-- **Other headers:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`.
+- **Allowed hosts.** The server binds to `127.0.0.1` only. It accepts `Host` values of `127.0.0.1:<port>`, `localhost:<port>` and the published tunnel host; anything else gets 421.
+- **Web origin.** Exactly one browser origin may call the API: `webOrigin`, by default `https://<projectId>.web.app` (projectId from `cloud.properties` `databaseUrl`), overridable with `-Ddnd.companion.webOrigin=https://…` (https only). `http://127.0.0.1:<port>` or `http://localhost:<port>` is accepted only in synthetic/test mode.
+- **Origin check.** A request with an `Origin` header must carry exactly `webOrigin`, otherwise `403 forbidden_origin` (no CORS headers). Requests without `Origin` are allowed only for `GET`/`HEAD` (non-browser tools). Fetch tiles with `fetch` and `Authorization`, not `<img src>`.
+- **CORS.** Allowed responses carry `Access-Control-Allow-Origin: <webOrigin>`, `Vary: Origin` and `Access-Control-Expose-Headers: Retry-After`. **No credentials**: no cookies, no `Access-Control-Allow-Credentials`; the session token travels only in `Authorization: Bearer`.
+- **Preflight.** `OPTIONS /api/v1/...` from `webOrigin` with `Access-Control-Request-Method` in `GET, POST, DELETE` and requested headers within `authorization, content-type` returns `204` with `Access-Control-Allow-Methods: GET, POST, DELETE`, `Access-Control-Allow-Headers: Authorization, Content-Type` and `Access-Control-Max-Age: 600`. Anything else returns `403 forbidden_origin`.
+- **No pages.** `GET /` returns a small script-free page linking to `webOrigin`; every other non-API path returns 404. There is no static bundle, no file serving and no Firebase config on the host.
+- **CSP** on every response: `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`. The web origin's own hosting config sets the client CSP (it needs `connect-src` for Firebase Auth, the RTDB and the `https://*.trycloudflare.com` or configured host origins).
+- **Other headers:** `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`.
 
 **Rate limits.**
 
@@ -210,7 +211,7 @@ The directory lives under `almerion-cloud/` in the database configured by `cloud
 - **`campaigns/<campaignId>`**
   - Readable by members only, and includes `companionHost`.
   - A player can read their own `members/<key>` (including `epoch`) even without campaign read. This means a removed player gets a permission error on the campaign rather than data.
-- **Live link.** If `companionHost.url` exists, show "Live now — Join" and open that URL. Otherwise show "GM is offline".
+- **Live link.** If `companionHost.url` exists, show "Live now — Join" on the web origin and call that host's API from there (the host URL itself is not a page to open). Otherwise show "GM is offline".
   - The link is cleared when hosting stops. A stale link fails `GET /info`, which should be treated as offline.
 
 ## Hosting on the GM's laptop
@@ -225,7 +226,7 @@ These steps are for **the hosting laptop**, not a development machine.
 4. **Start hosting.**
    - In the app, open **DM menu → People & communication → 🌐 Live maps on the web**.
    - Pick the map, choose **Quick tunnel**, and turn on **Host live maps**.
-   - The panel shows the `https://….trycloudflare.com` link, the server and tunnel state, and connected players. Each player has **Disconnect** and **Revoke**.
+   - The panel shows the `https://….trycloudflare.com` host address, the server and tunnel state, and connected players. Players go to the web origin and join from the campaign page; the host address on its own only shows a link there. Each player has **Disconnect** and **Revoke**.
    - Hosting never starts automatically.
 5. **Tunnel options.**
    - **Quick tunnel:** the URL changes on every start. The app republishes it automatically, and restarts a dropped tunnel up to 5 times.
@@ -240,20 +241,21 @@ These steps are for **the hosting laptop**, not a development machine.
   mvn -q test -Dtest=CompanionServerTest,CompanionPartsTest
   ```
 
-  - These use synthetic RSA-signed tokens, an in-memory directory and real HTTP on `127.0.0.1`.
+  - These use an in-memory directory with synthetic login records and real HTTP on `127.0.0.1`.
   - They make no Firebase or tunnel calls.
 - **Rules tests:**
   - Start the Firebase database emulator on `127.0.0.1:19190`, then run `node src\test\firebase\cloud-rules.mjs`.
-  - These cover the hosting gate, the epoch ledger and `companionLogins` (owner-only, member-only, verified-only, strict format, host-only read).
+  - These cover the hosting gate, the epoch ledger and `companionLogins` (owner-only, member-only, verified-only, strict format, `hostUrl` bound to the live `companionHost/url`, host-only read).
 - **Synthetic interop server:** a 12×8 map where Aria walks east, a monster appears, and Bram is `not_on_map`. Run:
 
   ```
   mvn -q -o test-compile dependency:build-classpath -Dmdep.outputFile=target\cp.txt -Dmdep.includeScope=test
-  java -cp "target\classes;target\test-classes;<contents of target\cp.txt>" com.dnd.web.SyntheticCompanionServer 8787 <bundle dir>
+  java -cp "target\classes;target\test-classes;<contents of target\cp.txt>" com.dnd.web.SyntheticCompanionServer 8787 http://127.0.0.1:5173
   ```
 
   - Accounts: alice (assigned two characters), bob (a member with no grants), carol (an outsider), gm (the host).
-  - There is no Firebase, so the player's login-record write is simulated: after `POST /api/v1/session/challenge`, type `login <accountKey> <nonce>` into the process's console, then `POST /api/v1/session` with `{accountKey, nonce}`. Stop it with Ctrl+C.
+  - The second argument is the only origin CORS allows (your web client's dev server; default `http://127.0.0.1:5173`). The host's own URL is `http://127.0.0.1:<port>`.
+  - There is no Firebase, so the player's login-record write is simulated: after `POST /api/v1/session/challenge`, type `login <accountKey> <nonce> [hostUrl]` into the process's console (`hostUrl` defaults to the host's own URL; pass another to test rejection), then `POST /api/v1/session` with `{accountKey, nonce}`. Stop it with Ctrl+C.
 
 ## Known limitations (pilot)
 

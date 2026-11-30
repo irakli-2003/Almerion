@@ -17,7 +17,9 @@ import java.util.Map;
 
 /**
  * Interop harness: a companion server on 127.0.0.1 with synthetic identities, an in-memory directory and a
- * moving synthetic map. Never touches Firebase or a tunnel; the player's Firebase login write is simulated from stdin. Usage: {@code SyntheticCompanionServer [port] [bundleDir]}.
+ * moving synthetic map. Never touches Firebase or a tunnel; the player's Firebase login write is simulated from stdin.
+ * Usage: {@code SyntheticCompanionServer [port] [webOrigin]}; {@code webOrigin} (default {@code http://127.0.0.1:5173}) is
+ * the only origin CORS allows, e.g. the web client's dev server. The host's own URL is {@code http://127.0.0.1:<port>}.
  */
 public final class SyntheticCompanionServer {
     private SyntheticCompanionServer() { }
@@ -25,9 +27,7 @@ public final class SyntheticCompanionServer {
     public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8787;
         Path work = Files.createTempDirectory("almerion-synthetic");
-        Path bundle = args.length > 1 ? Path.of(args[1]) : Files.createDirectories(work.resolve("bundle"));
-        if (!Files.exists(bundle.resolve("index.html")))
-            Files.writeString(bundle.resolve("index.html"), "<!doctype html><title>synthetic companion</title>");
+        String webOrigin = args.length > 1 ? args[1] : "http://127.0.0.1:5173";
 
         TestClock clock = new TestClock();
         clock.millis.set(System.currentTimeMillis());
@@ -42,9 +42,11 @@ public final class SyntheticCompanionServer {
         Art art = new Art(Files.createDirectories(work.resolve("campaign")), "map1.s1",
             List.of(new Layer(null, "#336699", 0, 0, 12, 8, 0, 1.0), new Layer(null, "#884422", 5, 3, 2, 2, 1, 1.0)));
 
-        CompanionServer server = new CompanionServer(new CompanionServer.Config(port, "camp1", "Synthetic campaign", "gm", bundle),
+        CompanionServer server = new CompanionServer(new CompanionServer.Config(port, "camp1", "Synthetic campaign", "gm", webOrigin, true),
             new CompanionMembership(store, "camp1", () -> false, clock, 0), assignments, clock);
         server.start();
+        String hostUrl = "http://127.0.0.1:" + server.port();
+        server.setPublicOrigin(hostUrl);
         Thread ticker = new Thread(() -> {
             for (int step = 0; !Thread.currentThread().isInterrupted(); step++) {
                 clock.millis.set(System.currentTimeMillis());
@@ -56,19 +58,19 @@ public final class SyntheticCompanionServer {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { ticker.interrupt(); server.stop(); }));
         ticker.start();
 
-        System.out.println("Synthetic companion server: http://127.0.0.1:" + server.port() + "  (bundle " + bundle + ")");
+        System.out.println("Synthetic companion server: " + hostUrl + "  (CORS allows only " + server.webOrigin() + ")");
         System.out.println("Accounts: alice (pc-1 Aria, pc-2 Bram), bob (member, no grants), carol (other campaign), gm (host).");
         System.out.println("Login: POST /api/v1/session/challenge, then simulate the player's Firebase write by typing");
-        System.out.println("  login <accountKey> <nonce>");
+        System.out.println("  login <accountKey> <nonce> [hostUrl]     (hostUrl defaults to " + hostUrl + ")");
         System.out.println("here, then POST /api/v1/session {accountKey, nonce}. Press Ctrl+C to stop.");
         java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
         for (String line; (line = in.readLine()) != null; ) {
             String[] parts = line.trim().split("\\s+");
-            if (parts.length == 3 && parts[0].equals("login")) {
-                CompanionFixtures.login(store, clock, "camp1", parts[1], parts[2], "gm");
+            if ((parts.length == 3 || parts.length == 4) && parts[0].equals("login")) {
+                CompanionFixtures.login(store, clock, "camp1", parts[1], parts[2], "gm", parts.length == 4 ? parts[3] : hostUrl);
                 System.out.println("Wrote companionLogins/camp1/" + parts[1]);
             } else if (!line.isBlank()) {
-                System.out.println("Usage: login <accountKey> <nonce>");
+                System.out.println("Usage: login <accountKey> <nonce> [hostUrl]");
             }
         }
         Thread.currentThread().join();

@@ -16,15 +16,23 @@ final class CompanionFixtures {
     static final String PROJECT = "almerion-test";
     static final ObjectMapper JSON = new ObjectMapper();
 
+    static final String HOST_URL = "https://abc-def.trycloudflare.com";
+    static final String WEB_ORIGIN = "https://almerion-test.web.app";
+
     private CompanionFixtures() { }
 
     /**
      * What the player's browser writes with its own Firebase sign-in. Cloud rules (tested against the emulator) ensure
-     * only the verified owner of {@code key}, while a member, can write it; here the directory is trusted.
+     * only the verified owner of {@code key}, while a member, can write it, and only naming the live host's key and URL;
+     * here the directory is trusted.
      */
     static void login(MemoryStore store, TestClock clock, String campaign, String key, String nonce, String hostKey) {
-        store.put("companionLogins/" + campaign + "/" + key,
-            JSON.createObjectNode().put("nonce", nonce).put("hostKey", hostKey).put("createdAt", clock.millis()));
+        login(store, clock, campaign, key, nonce, hostKey, HOST_URL);
+    }
+
+    static void login(MemoryStore store, TestClock clock, String campaign, String key, String nonce, String hostKey, String hostUrl) {
+        store.put("companionLogins/" + campaign + "/" + key, JSON.createObjectNode().put("nonce", nonce)
+            .put("hostKey", hostKey).put("hostUrl", hostUrl).put("createdAt", clock.millis()));
     }
 
     static void member(MemoryStore store, String campaign, String key, String uid, String role, long epoch) {

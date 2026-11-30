@@ -423,6 +423,9 @@ public class CompanionServerTest {
         assertThrows(IllegalArgumentException.class, () -> new CompanionServer.Config(0, "c", "C", "gm", "http://evil.example:80", true));
         assertThrows(IllegalArgumentException.class, () -> server.setPublicOrigin("http://127.0.0.1:" + server.port()));
         assertEquals("https://almerion-test.web.app", CompanionHosting.webOrigin("almerion-test"));
+        assertEquals("https://play.example.org", CompanionHosting.webOrigin(" https://Play.example.org/ ", "almerion-test"));
+        assertEquals("https://almerion-test.web.app", CompanionHosting.webOrigin("", "almerion-test"));
+        assertThrows(IllegalArgumentException.class, () -> CompanionHosting.webOrigin("http://play.example.org", "almerion-test"));
     }
 
     @Test

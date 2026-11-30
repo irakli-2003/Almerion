@@ -1,0 +1,4 @@
+Live maps on the web
+- Players now open live web maps at almerion-tabletop.web.app.
+- The player website now uses Almerion's own navy and gold colors, matching the desktop app.
+- Update to 1.5.0 before hosting. Older versions use the previous web address, which players will no longer be sent to.

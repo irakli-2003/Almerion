@@ -7,7 +7,7 @@
 
     <groupId>com.dnd</groupId>
     <artifactId>almerion</artifactId>
-    <version>1.4.7</version>
+    <version>1.5.0</version>
     <packaging>jar</packaging>
 
     <name>Almerion</name>

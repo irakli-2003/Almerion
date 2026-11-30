@@ -57,10 +57,18 @@ public final class CompanionHosting {
     }
 
     /**
-     * The single owner-controlled site that serves sign-in and the player page: Firebase Hosting's
-     * {@code https://<projectId>.web.app}, or an https origin set with {@code -Ddnd.companion.webOrigin}. Hosts
-     * never serve that page themselves, so a GM's laptop can't capture players' Firebase sign-in.
+     * The single owner-controlled site that serves sign-in and the player page: an https origin set with
+     * {@code -Ddnd.companion.webOrigin}, else {@code configured} ({@code webOrigin} in {@code cloud.properties}),
+     * else Firebase Hosting's {@code https://<projectId>.web.app}. Hosts never serve that page themselves, so a
+     * GM's laptop can't capture players' Firebase sign-in.
      */
+    public static String webOrigin(String configured, String projectId) {
+        String override = System.getProperty("dnd.companion.webOrigin");
+        if (override != null && !override.isBlank()) return normalizeOrigin(override);
+        if (configured != null && !configured.isBlank()) return normalizeOrigin(configured);
+        return webOrigin(projectId);
+    }
+
     public static String webOrigin(String projectId) {
         String override = System.getProperty("dnd.companion.webOrigin");
         if (override != null && !override.isBlank()) return normalizeOrigin(override);

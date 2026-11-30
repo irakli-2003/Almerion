@@ -40,7 +40,7 @@ ARGOS = {
 }
 MAINTAINED_BY_HAND = ['ka']
 
-PLACEHOLDER = re.compile(r'\{(?:[0-9]|[A-Z])\}')
+PLACEHOLDER = re.compile(r'\{(?:[0-9]+|[A-Z])\}')
 SAMPLE_NAMES = ['Zorbo', 'Quimby', 'Telvar', 'Mirelle', 'Brakka', 'Osric']
 
 

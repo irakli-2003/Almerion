@@ -108,8 +108,10 @@ public class CampaignDirectory {
         if (profile == null || !profile.path("username").isTextual())
             throw new MembershipException("Sign in with a verified account to accept invitations.");
         Map<String, Object> updates = new LinkedHashMap<>();
-        updates.put("campaigns/" + campaignId + "/members/" + key,
-            new CampaignRecord.Member(profile.path("username").asText(), invite.role()));
+        CampaignRecord.Member member = new CampaignRecord.Member(profile.path("username").asText(), invite.role());
+        member.epoch = nextEpoch(campaignId, key);
+        updates.put("campaigns/" + campaignId + "/members/" + key, member);
+        updates.put(epochPath(campaignId, key), member.epoch);
         updates.put("userCampaigns/" + key + "/" + campaignId, invite.role().name());
         updates.put("campaigns/" + campaignId + "/applications/" + key, null);
         updates.put("userApplications/" + key + "/" + campaignId, null);
@@ -163,11 +165,16 @@ public class CampaignDirectory {
         record.name = name;
         record.author = author;
         record.authorKey = CloudKeys.of(author);
-        record.members.put(CloudKeys.of(author), new CampaignRecord.Member(author, Role.DM));
+        CampaignRecord.Member owner = new CampaignRecord.Member(author, Role.DM);
+        owner.epoch = nextEpoch(campaignId, record.authorKey);
+        record.members.put(record.authorKey, owner);
         record.joinCode = newJoinCode();
-        store.update(Map.of("campaigns/" + campaignId, record,
-            "joinCodes/" + record.joinCode, invitation(record),
-            "userCampaigns/" + record.authorKey + "/" + campaignId, Role.DM.name()));
+        Map<String, Object> changes = new LinkedHashMap<>();
+        changes.put("campaigns/" + campaignId, record);
+        changes.put("joinCodes/" + record.joinCode, invitation(record));
+        changes.put("userCampaigns/" + record.authorKey + "/" + campaignId, Role.DM.name());
+        changes.put(epochPath(campaignId, record.authorKey), owner.epoch);
+        store.update(changes);
         return record;
     }
 
@@ -237,9 +244,11 @@ public class CampaignDirectory {
         CampaignRecord.Application application = record.applications.remove(key);
         if (application == null) throw new MembershipException(applicant + " has no pending application.");
         CampaignRecord.Member member = new CampaignRecord.Member(application.username, role);
+        member.epoch = nextEpoch(record.id, key);
         record.members.put(key, member);
         Map<String, Object> changes = new LinkedHashMap<>();
         changes.put("campaigns/" + record.id + "/members/" + key, member);
+        changes.put(epochPath(record.id, key), member.epoch);
         changes.put("campaigns/" + record.id + "/applications/" + key, null);
         changes.put("userApplications/" + key + "/" + record.id, null);
         changes.put("userCampaigns/" + key + "/" + record.id, role.name());
@@ -362,6 +371,34 @@ public class CampaignDirectory {
         if (record.joinCode != null) changes.put("joinCodes/" + record.joinCode, null);
         changes.put("campaigns/" + campaignId, null);
         store.update(changes);
+    }
+
+    /**
+     * The member's durable epoch, stamping one (any GM may) on memberships created before epochs
+     * existed. Web companion assignments bind to this value so they lapse when the member leaves.
+     */
+    public long ensureEpoch(String campaignId, String actor, String memberKey) {
+        CampaignRecord record = require(campaignId);
+        CampaignRecord.Member member = record.members.get(memberKey);
+        if (member == null) throw new MembershipException("That account is not part of this campaign.");
+        if (member.epoch != null) return member.epoch;
+        requireDm(record, actor);
+        String key = memberKey;
+        long epoch = nextEpoch(campaignId, key);
+        Map<String, Object> changes = new LinkedHashMap<>();
+        changes.put("campaigns/" + campaignId + "/members/" + key + "/epoch", epoch);
+        changes.put(epochPath(campaignId, key), epoch);
+        store.update(changes);
+        return epoch;
+    }
+
+    private long nextEpoch(String campaignId, String key) {
+        JsonNode current = store.get(epochPath(campaignId, key));
+        return current == null || !current.canConvertToLong() ? 1 : current.asLong() + 1;
+    }
+
+    private static String epochPath(String campaignId, String key) {
+        return "memberEpochs/" + campaignId + "/" + key;
     }
 
     private CampaignRecord require(String campaignId) {

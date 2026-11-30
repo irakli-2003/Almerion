@@ -71,14 +71,25 @@ await denied(set(null, "sessions/legacy-session", "attacker"));
 await denied(get(null, "sessions/dnd-directory/users/owner"));
 await denied(get(owner, "sessions/dnd-directory/users/owner"));
 
-const member = (username, role = "PLAYER") => ({ username, role, joinedAtMillis: Date.now() });
+const member = (username, role = "PLAYER", epoch = 1) => ({ username, role, joinedAtMillis: Date.now(), epoch });
+const ledgerOf = async (username, campaignId = "campaign") =>
+  (await (await get("admin", `${root}/memberEpochs/${campaignId}/${username}`)).json()) ?? 0;
+const joining = async (username, role = "PLAYER", campaignId = "campaign") => {
+  const epoch = await ledgerOf(username, campaignId) + 1;
+  return { [`campaigns/${campaignId}/members/${username}`]: member(username, role, epoch),
+    [`memberEpochs/${campaignId}/${username}`]: epoch };
+};
 const application = (username, joinCode = "ABC234") => ({ username, joinCode, requestedAtMillis: Date.now() });
 const invite = { id: "campaign", name: "Campaign", author: "owner" };
 const campaign = {
   ...invite, authorKey: "owner", joinCode: "ABC234", members: { owner: member("owner", "DM") }
 };
-await ok(patch(owner, {
+await denied(patch(owner, {
   "campaigns/campaign": campaign, "joinCodes/ABC234": invite, "userCampaigns/owner/campaign": "DM"
+}));
+await ok(patch(owner, {
+  "campaigns/campaign": campaign, "joinCodes/ABC234": invite, "userCampaigns/owner/campaign": "DM",
+  "memberEpochs/campaign/owner": 1
 }));
 await denied(get(stranger, `${root}/campaigns/campaign`));
 await ok(get(stranger, `${root}/campaigns/campaign/id`));
@@ -99,7 +110,7 @@ async function apply(actor, username) {
 }
 async function accept(actor, username, role = "PLAYER") {
   await ok(patch(actor, {
-    [`campaigns/campaign/members/${username}`]: member(username, role),
+    ...await joining(username, role),
     [`campaigns/campaign/applications/${username}`]: null,
     [`userApplications/${username}/campaign`]: null,
     [`userCampaigns/${username}/campaign`]: role
@@ -129,8 +140,8 @@ await denied(set(dm, `${root}/campaigns/campaign/members/second`, null));
 
 const directed = (inviter, role) => ({ campaignId: "campaign", name: "Campaign", inviter, inviterKey: inviter, role });
 const incoming = "campaignInvites/stranger/campaign";
-const acceptDirected = (role) => ({
-  "campaigns/campaign/members/stranger": member("stranger", role),
+const acceptDirected = async (role) => ({
+  ...await joining("stranger", role),
   "userCampaigns/stranger/campaign": role,
   "campaigns/campaign/applications/stranger": null,
   "userApplications/stranger/campaign": null,
@@ -142,21 +153,79 @@ await ok(set(dm, `${root}/${incoming}`, directed("codm", "PLAYER")));
 await denied(get(player, `${root}/${incoming}`));
 await ok(get(stranger, `${root}/${incoming}`));
 await denied(set(owner, `${root}/campaigns/campaign/members/stranger`, member("stranger")));
-await denied(patch(stranger, acceptDirected("DM")));
+await denied(patch(stranger, await acceptDirected("DM")));
 await denied(set(stranger, `${root}/campaigns/campaign/members/stranger`, member("stranger")));
-await ok(patch(stranger, acceptDirected("PLAYER")));
+await ok(patch(stranger, await acceptDirected("PLAYER")));
 assert.equal(await (await get(stranger, `${root}/${incoming}`)).json(), null);
 assert.equal(await (await get(stranger, `${root}/userCampaigns/stranger/campaign`)).json(), "PLAYER");
 await ok(patch(stranger, { "campaigns/campaign/members/stranger": null, "userCampaigns/stranger/campaign": null }));
-await denied(patch(stranger, acceptDirected("PLAYER")));
+await denied(patch(stranger, await acceptDirected("PLAYER")));
 await ok(set(owner, `${root}/${incoming}`, directed("owner", "DM")));
 await denied(set(dm, `${root}/${incoming}`, null));
 await ok(set(owner, `${root}/${incoming}`, null));
-await denied(patch(stranger, acceptDirected("DM")));
+await denied(patch(stranger, await acceptDirected("DM")));
 await ok(set(owner, `${root}/${incoming}`, directed("owner", "DM")));
-await ok(patch(stranger, acceptDirected("DM")));
+await ok(patch(stranger, await acceptDirected("DM")));
 assert.equal(await (await get(stranger, `${root}/userCampaigns/stranger/campaign`)).json(), "DM");
 await ok(patch(stranger, { "campaigns/campaign/members/stranger": null, "userCampaigns/stranger/campaign": null }));
+
+// Durable membership epochs: a per-campaign, per-account ledger that only ever moves forward
+// and is written atomically with every membership creation.
+const epochPath = (u, c = "campaign") => `${root}/memberEpochs/${c}/${u}`;
+assert.equal(await ledgerOf("stranger"), 2, "each join of stranger advanced the ledger");
+await ok(get(stranger, epochPath("stranger")));
+await ok(get(player, epochPath("player")));
+await denied(get(player, epochPath("stranger")));
+await denied(get(pending, `${root}/memberEpochs/campaign`));
+await denied(get(token("stranger", false), epochPath("stranger")));
+await ok(get(owner, `${root}/memberEpochs/campaign`));
+await ok(get(dm, `${root}/memberEpochs/campaign`));
+await ok(set(dm, `${root}/${incoming}`, directed("codm", "PLAYER")));
+const rejoin = await acceptDirected("PLAYER");
+const stale = { ...rejoin, "campaigns/campaign/members/stranger": member("stranger", "PLAYER", 2) };
+delete stale["memberEpochs/campaign/stranger"];
+await denied(patch(stranger, stale));
+await denied(patch(stranger, { ...stale, "memberEpochs/campaign/stranger": 2 }));
+const withoutEpoch = { ...rejoin, "campaigns/campaign/members/stranger": { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() } };
+delete withoutEpoch["memberEpochs/campaign/stranger"];
+await denied(patch(stranger, withoutEpoch));
+await denied(patch(stranger, { ...rejoin, "campaigns/campaign/members/stranger": member("stranger", "PLAYER", 4),
+  "memberEpochs/campaign/stranger": 4 }));
+const raced = await Promise.all([patch(stranger, rejoin), patch(stranger, rejoin)]);
+assert.equal(raced.filter(r => r.status === 200).length, 1, "only one concurrent join wins");
+assert.equal(await ledgerOf("stranger"), 3);
+await denied(set(stranger, epochPath("stranger"), 4));
+await denied(set(owner, epochPath("stranger"), 4));
+await denied(set(owner, epochPath("stranger"), null));
+await denied(set(owner, `${root}/memberEpochs/campaign`, null));
+await denied(set(owner, `${root}/campaigns/campaign/members/stranger/epoch`, 9));
+await denied(set(owner, `${root}/campaigns/campaign/members/stranger`, { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() }));
+await denied(set(dm, `${root}/campaigns/campaign/members/stranger/epoch`, null));
+await ok(set(owner, `${root}/campaigns/campaign/members/stranger`, member("stranger", "PLAYER", 3)));
+await ok(patch(stranger, { "campaigns/campaign/members/stranger": null, "userCampaigns/stranger/campaign": null }));
+await denied(set(stranger, epochPath("stranger"), null));
+assert.equal(await ledgerOf("stranger"), 3, "leaving keeps the ledger");
+// Memberships created before epochs existed can be stamped once, by a GM, through the ledger.
+await ok(set("admin", `${root}/campaigns/campaign/members/legacy`, { username: "legacy", role: "PLAYER", joinedAtMillis: 1 }));
+await ok(set(owner, `${root}/campaigns/campaign/members/legacy/role`, "PLAYER"));
+await denied(set(player, `${root}/campaigns/campaign/members/legacy/epoch`, 1));
+await denied(patch(player, { "campaigns/campaign/members/legacy/epoch": 1, "memberEpochs/campaign/legacy": 1 }));
+await denied(set(dm, `${root}/campaigns/campaign/members/legacy/epoch`, 1));
+await ok(patch(dm, { "campaigns/campaign/members/legacy/epoch": 1, "memberEpochs/campaign/legacy": 1 }));
+await denied(patch(dm, { "campaigns/campaign/members/legacy/epoch": 2, "memberEpochs/campaign/legacy": 2 }));
+await ok(set("admin", `${root}/campaigns/campaign/members/legacy`, null));
+// The ledger survives deleting and recreating a campaign with the same id.
+const scratch = { id: "scratch", name: "Scratch", author: "owner" };
+const scratchCampaign = (epoch) => ({ ...scratch, authorKey: "owner", joinCode: "XYZ234", members: { owner: member("owner", "DM", epoch) } });
+const createScratch = (epoch) => patch(owner, { "campaigns/scratch": scratchCampaign(epoch), "joinCodes/XYZ234": scratch,
+  "userCampaigns/owner/scratch": "DM", "memberEpochs/scratch/owner": epoch });
+await ok(createScratch(1));
+await ok(patch(owner, { "campaigns/scratch": null, "joinCodes/XYZ234": null, "userCampaigns/owner/scratch": null }));
+assert.equal(await ledgerOf("owner", "scratch"), 1);
+await denied(createScratch(1));
+await denied(patch(owner, { "campaigns/scratch": scratchCampaign(1), "joinCodes/XYZ234": scratch, "userCampaigns/owner/scratch": "DM" }));
+await ok(createScratch(2));
+await ok(patch(owner, { "campaigns/scratch": null, "joinCodes/XYZ234": null, "userCampaigns/owner/scratch": null }));
 
 const id = "a".repeat(64), another = "b".repeat(64);
 const live = (hostUid, campaignId = "campaign") => ({
@@ -313,4 +382,4 @@ await ok(get(owner, "almerion-private/accounts/owner"));
 await denied(get(player, "almerion-private/accounts/owner"));
 await deploy(rules);
 await ok(get(owner, `${root}/profiles/owner`));
-console.log("Cloud rules: verified profile ownership, private membership reads, role enforcement, atomic updates, and host-only writes passed.");
+console.log("Cloud rules: verified profile ownership, private membership reads, role enforcement, atomic updates, and host-only writes passed, including durable membership epochs.");

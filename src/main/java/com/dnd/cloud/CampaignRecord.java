@@ -7,10 +7,18 @@ import java.util.Map;
 public class CampaignRecord {
     public enum Role { DM, PLAYER }
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public static class Member {
         public String username;
         public Role role;
         public long joinedAtMillis;
+        /**
+         * Durable membership epoch copied from {@code memberEpochs/<campaign>/<account>} when the
+         * member joined. It never changes while the membership lasts and every re-join gets a
+         * larger value, so character grants bound to an older epoch can never become valid again.
+         * {@code null} only for memberships created before epochs existed.
+         */
+        public Long epoch;
 
         public Member() {
         }

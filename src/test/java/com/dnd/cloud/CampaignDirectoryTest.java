@@ -131,6 +131,34 @@ public class CampaignDirectoryTest {
     }
 
     @Test
+    public void everyJoinGetsAFreshEpochThatSurvivesRemovalAndCampaignDeletion() {
+        assertEquals(Long.valueOf(1), dir.find("zurabaach").orElseThrow().members.get(CloudKeys.of("Irakli")).epoch);
+        join("darius", Role.PLAYER);
+        String key = CloudKeys.of("darius");
+        assertEquals(Long.valueOf(1), dir.find("zurabaach").orElseThrow().members.get(key).epoch);
+        dir.remove("zurabaach", "Irakli", "darius");
+        join("darius", Role.PLAYER);
+        assertEquals(Long.valueOf(2), dir.find("zurabaach").orElseThrow().members.get(key).epoch);
+
+        dir.delete("zurabaach", "Irakli");
+        campaign = dir.register("zurabaach", "Zurabaach", "Irakli");
+        join("darius", Role.PLAYER);
+        assertEquals(Long.valueOf(3), dir.find("zurabaach").orElseThrow().members.get(key).epoch);
+        assertEquals(Long.valueOf(2), dir.find("zurabaach").orElseThrow().members.get(CloudKeys.of("Irakli")).epoch);
+    }
+
+    @Test
+    public void legacyMembersAreStampedOnceByAGm() {
+        join("darius", Role.PLAYER);
+        String key = CloudKeys.of("darius");
+        store.put("campaigns/zurabaach/members/" + key + "/epoch", null);
+        assertThrows(MembershipException.class, () -> dir.ensureEpoch("zurabaach", "darius", key));
+        long stamped = dir.ensureEpoch("zurabaach", "Irakli", key);
+        assertEquals(2, stamped);
+        assertEquals(stamped, dir.ensureEpoch("zurabaach", "darius", key));
+    }
+
+    @Test
     public void duplicateRegistrationRejected() {
         assertThrows(MembershipException.class, () -> dir.register("zurabaach", "Other", "someone"));
     }

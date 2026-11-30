@@ -227,6 +227,35 @@ await denied(patch(owner, { "campaigns/scratch": scratchCampaign(1), "joinCodes/
 await ok(createScratch(2));
 await ok(patch(owner, { "campaigns/scratch": null, "joinCodes/XYZ234": null, "userCampaigns/owner/scratch": null }));
 
+// Hosting the web companion is gated by a console-managed allowlist, relaxable by policy.
+const hostPath = `${root}/campaigns/campaign/companionHost`;
+const hostRecord = (hostKey, url = "https://quiet-river.trycloudflare.com") => ({ url, hostKey, startedAtMillis: Date.now() });
+await denied(set(owner, hostPath, hostRecord("owner")));
+await denied(set(owner, `${root}/hostingAdmins/owner`, true));
+await ok(set("admin", `${root}/hostingAdmins/owner`, true));
+await ok(get(owner, `${root}/hostingAdmins/owner`));
+await denied(get(dm, `${root}/hostingAdmins/owner`));
+await denied(get(owner, `${root}/hostingAdmins`));
+await denied(set(owner, hostPath, hostRecord("codm")));
+await denied(set(owner, hostPath, hostRecord("owner", "http://quiet-river.trycloudflare.com")));
+await denied(set(owner, hostPath, hostRecord("owner", "https://evil.example/phish")));
+await denied(set(owner, hostPath, { ...hostRecord("owner"), token: "x" }));
+await ok(set(owner, hostPath, hostRecord("owner")));
+await ok(get(player, hostPath));
+await denied(get(pending, hostPath));
+await denied(set(dm, hostPath, hostRecord("codm")));
+await denied(set(player, hostPath, hostRecord("player")));
+await denied(set(player, hostPath, null));
+await ok(set(dm, hostPath, null));
+await denied(set(owner, `${root}/hostingPolicy/anyGm`, true));
+await ok(set("admin", `${root}/hostingPolicy/anyGm`, true));
+await ok(set(dm, hostPath, hostRecord("codm")));
+await denied(set(player, hostPath, hostRecord("player")));
+await ok(set("admin", `${root}/hostingPolicy`, null));
+await ok(set(owner, hostPath, null));
+await ok(set("admin", `${root}/hostingAdmins/owner`, null));
+await denied(set(owner, hostPath, hostRecord("owner")));
+
 const id = "a".repeat(64), another = "b".repeat(64);
 const live = (hostUid, campaignId = "campaign") => ({
   hostUid, campaignId, expiresAt: Date.now() + 43_200_000, snapshot: "encrypted-only"

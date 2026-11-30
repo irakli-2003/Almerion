@@ -31,7 +31,7 @@
       "campaigns": {
         "$id": {
           ".read": "auth != null && auth.token.email_verified === true && (!data.exists() || data.child('members').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).exists())",
-          ".write": "auth != null && auth.token.email_verified === true && ((!data.exists() && newData.exists() && newData.child('authorKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val() && newData.child('author').val() === root.child('almerion-cloud/profiles').child(newData.child('authorKey').val()).child('username').val() && !newData.child('applications').exists() && !newData.child('liveToken').exists()) || (!newData.exists() && data.child('authorKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val()))",
+          ".write": "auth != null && auth.token.email_verified === true && ((!data.exists() && newData.exists() && newData.child('authorKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val() && newData.child('author').val() === root.child('almerion-cloud/profiles').child(newData.child('authorKey').val()).child('username').val() && !newData.child('applications').exists() && !newData.child('liveToken').exists() && !newData.child('companionHost').exists()) || (!newData.exists() && data.child('authorKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val()))",
           ".validate": "newData.hasChildren(['id','name','author','authorKey','joinCode','members']) && newData.child('members').child(newData.child('authorKey').val()).child('role').val() === 'DM'",
           "id": {
             ".read": "auth != null && auth.token.email_verified === true",
@@ -56,6 +56,14 @@
           "liveToken": {
             ".write": "auth != null && auth.token.email_verified === true && root.child('almerion-cloud/campaigns/'+$id+'/members').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).child('role').val() === 'DM'",
             ".validate": "newData.isString() && newData.val().length <= 16384"
+          },
+          "companionHost": {
+            ".write": "auth != null && auth.token.email_verified === true && root.child('almerion-cloud/campaigns/'+$id+'/members').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).child('role').val() === 'DM' && (!newData.exists() || root.child('almerion-cloud/hostingAdmins').child(root.child('almerion-cloud/accountKeys/'+auth.uid).val()).val() === true || root.child('almerion-cloud/hostingPolicy/anyGm').val() === true)",
+            ".validate": "newData.hasChildren(['url','hostKey','startedAtMillis']) && newData.child('hostKey').val() === root.child('almerion-cloud/accountKeys/'+auth.uid).val()",
+            "url": { ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().matches(/^https:\\/\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\\/?$/)" },
+            "hostKey": { ".validate": "newData.isString()" },
+            "startedAtMillis": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 60000" },
+            "$other": { ".validate": false }
           },
           "members": {
             "$key": {
@@ -133,6 +141,19 @@
             "$other": { ".validate": false }
           }
         }
+      },
+      "hostingAdmins": {
+        "$key": {
+          ".read": "auth != null && auth.token.email_verified === true && root.child('almerion-cloud/accountKeys/'+auth.uid).val() === $key",
+          ".write": false,
+          ".validate": "newData.isBoolean()"
+        }
+      },
+      "hostingPolicy": {
+        ".read": "auth != null && auth.token.email_verified === true",
+        ".write": false,
+        "anyGm": { ".validate": "newData.isBoolean()" },
+        "$other": { ".validate": false }
       },
       "memberEpochs": {
         "$id": {

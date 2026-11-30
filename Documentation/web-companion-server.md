@@ -8,13 +8,13 @@ A GM hosting a campaign in the desktop app can let players watch a **read-only l
 flowchart LR
   P[Player browser] -- HTTPS --> CF[Cloudflare tunnel]
   CF -- http 127.0.0.1:8787 --> S[CompanionServer in the GM's desktop app]
-  S -- verify ID token: Google JWKS --> G[(Google public keys)]
-  S -- members, epochs, admin gate --> F[(Firebase RTDB directory)]
+  S -- members, epochs, login records, admin gate --> F[(Firebase RTDB directory)]
   P -- sign-in only --> A[Firebase Auth]
-  P -. optional discovery .-> F
+  P -- writes login nonce, optional discovery --> F
 ```
 
 - Firebase is used only for **sign-in identity** and the existing **campaign directory**.
+- The player's Firebase ID token **never leaves the browser**. The host only ever sees a single-use nonce that the player wrote to the directory under its own sign-in (see *Login*).
 - Map data never goes to Firebase. It is computed in the desktop app (`CharacterVisibility`) and streamed directly from the GM's laptop.
 - The code lives in `com.dnd.web`, which has no JavaFX dependency. A later headless mode (`--host`, not built yet) can reuse it unchanged.
 
@@ -71,26 +71,33 @@ Basics:
 | Method and path | Auth | Response |
 |---|---|---|
 | `GET /info` | none | `{server:"almerion-companion", api:1, campaignId, campaignName, firebaseProjectId, firebaseDatabaseUrl\|null, firebaseApiKey\|null, hostKey}` |
-| `POST /session` | `Authorization: Bearer <Firebase ID token>` and a same-origin `Origin` | `{token, expiresAt, accountKey, username, campaignId}` |
+| `POST /session/challenge` | same-origin `Origin`, empty body | `{nonce, expiresAt, campaignId, hostKey, loginPath}` |
+| `POST /session` | JSON body `{accountKey, nonce}` (exactly these two keys), same-origin `Origin`, **no** `Authorization` header | `{token, expiresAt, accountKey, username, campaignId}` |
 | `DELETE /session` | `Bearer <session token>` | `204` |
 | `GET /characters` | session | `{campaignId, characters:[{characterId, name, available}]}` |
 | `GET /characters/{characterId}/stream` | session | `text/event-stream` (see below) |
 | `GET /characters/{characterId}/tiles/{x}/{y}.png` | session | 48×48 PNG of one **currently visible** cell, `Cache-Control: private, no-store` |
 
-**ID token check.** The server verifies the ID token locally:
+**Login (nonce, no ID token).** Fixes a token-replay risk: a Firebase ID token is valid for the whole project, so a host that received one could replay it to another host or to the RTDB REST API for up to an hour.
 
-- The signature is RS256, against Google's securetoken JWKS (`kid` must match).
-- `aud` is the project id, and `iss` is `https://securetoken.google.com/<project>`.
-- `exp`, `iat` and `auth_time` are checked with 5 min of clock skew. `sub` must be non-empty.
-- `email_verified` must be true.
+1. The client calls `POST /session/challenge`. The server returns a random 256-bit `nonce` (base64url, 43 characters), single use, valid 60 s, bound to the hosted campaign and host. At most 512 challenges are outstanding; the endpoint is rate-limited per client address.
+2. With its own Firebase sign-in, the client writes
+   `almerion-cloud/companionLogins/<campaignId>/<accountKey>` = `{nonce, hostKey, createdAt: {".sv": "timestamp"}}`
+   (`hostKey` from the challenge). Cloud rules accept the write only when:
+   - the writer is signed in with a verified email and `accountKeys/<auth.uid>` is `<accountKey>`;
+   - `campaigns/<campaignId>/members/<accountKey>.epoch` is at least 1;
+   - `hostKey` equals `campaigns/<campaignId>/companionHost/hostKey` and that account is a DM of the campaign (so hosting must be live);
+   - `nonce` matches `^[A-Za-z0-9_-]{43}$`, `createdAt` is exactly the server timestamp, and there are no other fields.
+   Only the host DM named in the record (and in `companionHost`) may read it, and only that host or the owner may delete it. Nobody can list `companionLogins/<campaignId>`.
+3. The client calls `POST /session` with `{accountKey, nonce}`. The server removes the nonce from its outstanding set (whatever the outcome), reads and deletes the record with the GM's own sign-in, and requires: the record's nonce equals the challenge, `hostKey` equals this host, `createdAt` is within the challenge window (±30 s clock skew), and then a fresh read of `campaigns/<id>/members/<key>` with `epoch ≥ 1`.
 
-The uid is then resolved through `accountKeys/<uid>` to an account key, and the server requires `campaigns/<id>/members/<key>` with an `epoch` of at least 1.
+A request that carries an `Authorization` header is rejected with `400 bad_request`: never send the ID token to a host. Failed logins consume the nonce; start again from step 1.
 
 **Sessions.**
 
 - A session lasts 60 min at most, or 15 min idle with no open stream.
 - Each account can have up to 8 sessions, with 4 streams per session.
-- Renewal: `POST /session` again with a fresh ID token.
+- Renewal: run the login again (challenge, record write, `POST /session`).
 
 **Identifiers.**
 
@@ -103,8 +110,9 @@ The uid is then resolved through `accountKeys/<uid>` to an account key, and the 
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `bad_request` | Malformed path, method or body |
-| 401 | `unauthenticated` | No token, or a bad or expired one |
-| 403 | `unverified`, `not_member`, `forbidden_origin` | Signed in but not allowed |
+| 401 | `unauthenticated` | No session token, or a bad or expired one |
+| 401 | `invalid_login` | Unknown, expired, replayed or mismatched nonce, or no matching login record |
+| 403 | `not_member`, `forbidden_origin` | Not a current member, or wrong origin |
 | 404 | `not_assigned`, `not_found` | No grant, or not visible |
 | 413 | `payload_too_large` | Request body over 16 KiB |
 | 421 | — | Unknown `Host` |
@@ -236,7 +244,7 @@ These steps are for **the hosting laptop**, not a development machine.
   - They make no Firebase or tunnel calls.
 - **Rules tests:**
   - Start the Firebase database emulator on `127.0.0.1:19190`, then run `node src\test\firebase\cloud-rules.mjs`.
-  - These cover the hosting gate and the epoch ledger.
+  - These cover the hosting gate, the epoch ledger and `companionLogins` (owner-only, member-only, verified-only, strict format, host-only read).
 - **Synthetic interop server:** a 12×8 map where Aria walks east, a monster appears, and Bram is `not_on_map`. Run:
 
   ```
@@ -244,8 +252,8 @@ These steps are for **the hosting laptop**, not a development machine.
   java -cp "target\classes;target\test-classes;<contents of target\cp.txt>" com.dnd.web.SyntheticCompanionServer 8787 <bundle dir>
   ```
 
-  - It prints synthetic ID tokens for alice (assigned two characters), bob (a member with no grants), carol (an outsider) and an unverified alice.
-  - Those tokens are accepted only by that process. Stop it with Ctrl+C.
+  - Accounts: alice (assigned two characters), bob (a member with no grants), carol (an outsider), gm (the host).
+  - There is no Firebase, so the player's login-record write is simulated: after `POST /api/v1/session/challenge`, type `login <accountKey> <nonce>` into the process's console, then `POST /api/v1/session` with `{accountKey, nonce}`. Stop it with Ctrl+C.
 
 ## Known limitations (pilot)
 

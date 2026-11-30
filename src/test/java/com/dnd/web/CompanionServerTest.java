@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 
 import static com.dnd.web.CompanionFixtures.JSON;
 import static com.dnd.web.CompanionFixtures.member;
-import static com.dnd.web.CompanionFixtures.token;
+import static com.dnd.web.CompanionFixtures.login;
 import static org.junit.Assert.*;
 
 /** The companion server over real HTTP on 127.0.0.1, with synthetic identities and maps. */
@@ -55,6 +55,7 @@ public class CompanionServerTest {
     private Path bundle;
     private Art art;
     private String base;
+    private int clients;
 
     @Before
     public void start() throws Exception {
@@ -72,7 +73,7 @@ public class CompanionServerTest {
         Files.writeString(temp.getRoot().toPath().resolve("secret.txt"), "secret");
         art = new Art(campaignRoot, "map1.s1", List.of(new Layer(null, "#336699", 0, 0, 4, 4, 0, 1.0)));
         server = new CompanionServer(new CompanionServer.Config(0, CAMPAIGN, "Test campaign", "gm", bundle),
-            CompanionFixtures.verifier(clock), new CompanionMembership(store, CAMPAIGN, () -> false, clock, 0),
+            new CompanionMembership(store, CAMPAIGN, () -> false, clock, 0),
             assignments, clock);
         server.start();
         base = "http://127.0.0.1:" + server.port();
@@ -87,41 +88,78 @@ public class CompanionServerTest {
     // ── Authentication and membership ───────────────────────────────────────
 
     @Test
-    public void sessionRequiresAVerifiedMemberToken() throws Exception {
-        assertError(post("/api/v1/session", null), 401, "unauthenticated");
-        assertError(post("/api/v1/session", "not.a.token"), 401, "unauthenticated");
-        assertError(post("/api/v1/session", token(clock, "uid-alice", false)), 403, "unverified");
-        assertError(post("/api/v1/session", token(clock, "uid-stranger", true)), 403, "not_member");
-        assertError(post("/api/v1/session", token(clock, "uid-carol", true)), 403, "not_member");
-        assertError(post("/api/v1/session", token(clock, "uid-fresh", true)), 403, "not_member");
-        String forged = CompanionFixtures.sign(JSON.createObjectNode().put("alg", "RS256").put("kid", "k1"),
-            (com.fasterxml.jackson.databind.node.ObjectNode) payloadOf(token(clock, "uid-alice", true)),
-            CompanionFixtures.keys());
-        assertError(post("/api/v1/session", forged), 401, "unauthenticated");
+    public void sessionRequiresAFreshRulesBackedLogin() throws Exception {
+        assertError(post("/api/v1/session", null), 400, "bad_request");
+        assertError(attempt("{\"accountKey\":\"alice\"}"), 400, "bad_request");
+        assertError(attempt("{\"accountKey\":\"Alice/..\",\"nonce\":\"" + "n".repeat(43) + "\"}"), 400, "bad_request");
+        assertError(attempt("[1,2]"), 400, "bad_request");
 
-        JsonNode session = JSON.readTree(post("/api/v1/session", token(clock, "uid-alice", true)).body());
+        String unknown = "u".repeat(43);
+        login(store, clock, CAMPAIGN, "alice", unknown, "gm");
+        assertError(attempt("alice", unknown), 401, "invalid_login");
+
+        String missing = challenge();
+        assertError(attempt("alice", missing), 401, "invalid_login");
+        login(store, clock, CAMPAIGN, "alice", missing, "gm");
+        assertError(attempt("alice", missing), 401, "invalid_login");
+
+        String wrongHost = challenge();
+        login(store, clock, CAMPAIGN, "alice", wrongHost, "other-gm");
+        assertError(attempt("alice", wrongHost), 401, "invalid_login");
+        assertNull("a failed login is consumed", store.get("companionLogins/" + CAMPAIGN + "/alice"));
+
+        String wrongCampaign = challenge();
+        login(store, clock, "other", "alice", wrongCampaign, "gm");
+        assertError(attempt("alice", wrongCampaign), 401, "invalid_login");
+
+        String mismatch = challenge();
+        login(store, clock, CAMPAIGN, "alice", challenge(), "gm");
+        assertError(attempt("alice", mismatch), 401, "invalid_login");
+
+        for (String key : List.of("stranger", "carol", "fresh")) {
+            String nonce = challenge();
+            login(store, clock, CAMPAIGN, key, nonce, "gm");
+            assertError(attempt(key, nonce), 403, "not_member");
+        }
+
+        String nonce = challenge();
+        login(store, clock, CAMPAIGN, "alice", nonce, "gm");
+        JsonNode session = JSON.readTree(attempt("alice", nonce).body());
         assertEquals("alice", session.path("accountKey").asText());
         assertEquals(CAMPAIGN, session.path("campaignId").asText());
         assertTrue(session.path("token").asText().length() >= 40);
+        assertNull("the login record is deleted after use", store.get("companionLogins/" + CAMPAIGN + "/alice"));
+        login(store, clock, CAMPAIGN, "alice", nonce, "gm");
+        assertError(attempt("alice", nonce), 401, "invalid_login");
         assertError(get("/api/v1/characters", "wrong-session"), 401, "unauthenticated");
     }
 
     @Test
-    public void tokensForAnotherProjectOrExpiredAreRejected() {
-        FirebaseIdTokenVerifier other = new FirebaseIdTokenVerifier("someone-else", kid -> null, clock);
-        String token = token(clock, "uid-alice", true);
-        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class, () -> other.verify(token));
-        clock.advance(3_601_000);
-        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class,
-            () -> CompanionFixtures.verifier(clock).verify(token));
-        String none = Base64Url.of("{\"alg\":\"none\",\"kid\":\"k1\"}") + "." + token.split("\\.")[1] + ".";
-        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class,
-            () -> CompanionFixtures.verifier(clock).verify(none));
+    public void expiredChallengesStaleRecordsAndIdTokensAreRejected() throws Exception {
+        String late = challenge();
+        clock.advance(CompanionServer.CHALLENGE_MILLIS + 1);
+        login(store, clock, CAMPAIGN, "alice", late, "gm");
+        assertError(attempt("alice", late), 401, "invalid_login");
+
+        String stale = challenge();
+        login(store, clock, CAMPAIGN, "alice", stale, "gm");
+        store.put("companionLogins/" + CAMPAIGN + "/alice/createdAt", clock.millis() - 5 * 60_000);
+        assertError(attempt("alice", stale), 401, "invalid_login");
+
+        String nonce = challenge();
+        login(store, clock, CAMPAIGN, "alice", nonce, "gm");
+        HttpRequest withIdToken = request("/api/v1/session", "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1aWQtYWxpY2UifQ.c2ln")
+            .header("Origin", base).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body("alice", nonce))).build();
+        assertError(http.send(withIdToken, HttpResponse.BodyHandlers.ofString()), 400, "bad_request");
+        assertError(get("/api/v1/session/challenge", null), 405, "bad_request");
+        JsonNode info = JSON.readTree(get("/api/v1/info", null).body());
+        assertEquals("gm", info.path("hostKey").asText());
     }
 
     @Test
     public void charactersListsOnlyCurrentGrants() throws Exception {
-        String alice = session("uid-alice");
+        String alice = session("alice");
         JsonNode list = JSON.readTree(get("/api/v1/characters", alice).body()).path("characters");
         assertEquals(1, list.size());
         assertEquals(publicId(PC1), list.get(0).path("characterId").asText());
@@ -134,7 +172,7 @@ public class CompanionServerTest {
 
     @Test
     public void sessionsExpire() throws Exception {
-        String alice = session("uid-alice");
+        String alice = session("alice");
         Sse sse = stream(alice, PC1);
         assertEquals("snapshot", sse.next().name);
         clock.advance(CompanionServer.SESSION_MILLIS + 1);
@@ -147,7 +185,7 @@ public class CompanionServerTest {
 
     @Test
     public void streamSendsVisibleSnapshotThenDeltas() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         Event snapshot = sse.next();
         assertEquals("snapshot", snapshot.name);
         JsonNode data = snapshot.data;
@@ -179,7 +217,7 @@ public class CompanionServerTest {
 
     @Test
     public void unavailableIsNotTerminalAndAFreshSnapshotFollows() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         String first = sse.next().data.path("streamId").asText();
         server.publish(world(1, Map.of(PC1, new CompanionWorld.Unavailable("not_on_map"))));
         Event status = sse.next();
@@ -195,7 +233,7 @@ public class CompanionServerTest {
 
     @Test
     public void revokeDuringAStreamClosesItImmediately() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         assertEquals("snapshot", sse.next().name);
         Thread churn = new Thread(() -> {
             for (int i = 0; i < 200 && !Thread.currentThread().isInterrupted(); i++) server.publish(world(1 + i % 2));
@@ -207,23 +245,25 @@ public class CompanionServerTest {
         do { e = sse.next(); } while (!e.name.equals("closed"));
         assertEquals("revoked", e.data.path("reason").asText());
         assertNull(sse.poll(500));
-        assertError(get("/api/v1/characters/" + publicId(PC1) + "/stream", session("uid-alice")), 404, "not_assigned");
+        assertError(get("/api/v1/characters/" + publicId(PC1) + "/stream", session("alice")), 404, "not_assigned");
     }
 
     @Test
     public void removedThenRejoinedMemberNeedsAFreshGrant() throws Exception {
-        String alice = session("uid-alice");
+        String alice = session("alice");
         Sse sse = stream(alice, PC1);
         assertEquals("snapshot", sse.next().name);
         store.delete("campaigns/" + CAMPAIGN + "/members/alice");
         server.membershipChanged();
         assertClosed(sse, "membership");
         assertError(get("/api/v1/characters", alice), 401, "unauthenticated");
-        assertError(post("/api/v1/session", token(clock, "uid-alice", true)), 403, "not_member");
+        String again = challenge();
+        login(store, clock, CAMPAIGN, "alice", again, "gm");
+        assertError(attempt("alice", again), 403, "not_member");
 
         member(store, CAMPAIGN, "alice", "uid-alice", "PLAYER", 2);
         server.membershipChanged();
-        String rejoined = session("uid-alice");
+        String rejoined = session("alice");
         assertEquals(0, JSON.readTree(get("/api/v1/characters", rejoined).body()).path("characters").size());
         assertError(get("/api/v1/characters/" + publicId(PC1) + "/stream", rejoined), 404, "not_assigned");
         assignments.grant("alice", 2, PC1, "gm");
@@ -233,7 +273,7 @@ public class CompanionServerTest {
 
     @Test
     public void deletedOrRenamedCharacterClosesTheStream() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         assertEquals("snapshot", sse.next().name);
         server.publish(new CompanionWorld(Map.of(PC2, "Bram"), Map.of(), art));
         assertClosed(sse, "character");
@@ -244,7 +284,7 @@ public class CompanionServerTest {
 
     @Test
     public void unreachableDirectoryPausesInsteadOfLeaking() throws Exception {
-        String alice = session("uid-alice");
+        String alice = session("alice");
         Sse sse = stream(alice, PC1);
         assertEquals("snapshot", sse.next().name);
         store.failing = true;
@@ -259,7 +299,7 @@ public class CompanionServerTest {
 
     @Test
     public void tilesAreServedOnlyForVisibleCells() throws Exception {
-        String alice = session("uid-alice");
+        String alice = session("alice");
         HttpResponse<byte[]> tile = http.send(request("/api/v1/characters/" + publicId(PC1) + "/tiles/1/1.png", alice).build(),
             HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(200, tile.statusCode());
@@ -283,13 +323,12 @@ public class CompanionServerTest {
             .startsWith("HTTP/1.1 200"));
 
         HttpRequest noOrigin = HttpRequest.newBuilder(URI.create(base + "/api/v1/session"))
-            .header("Authorization", "Bearer " + token(clock, "uid-alice", true)).POST(HttpRequest.BodyPublishers.noBody()).build();
+            .POST(HttpRequest.BodyPublishers.ofString(body("alice", "n".repeat(43)))).build();
         assertError(http.send(noOrigin, HttpResponse.BodyHandlers.ofString()), 403, "forbidden_origin");
         HttpRequest evil = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", "https://evil.example")
-            .header("Authorization", "Bearer " + token(clock, "uid-alice", true)).POST(HttpRequest.BodyPublishers.noBody()).build();
+            .POST(HttpRequest.BodyPublishers.ofString(body("alice", "n".repeat(43)))).build();
         assertError(http.send(evil, HttpResponse.BodyHandlers.ofString()), 403, "forbidden_origin");
         HttpRequest big = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", base)
-            .header("Authorization", "Bearer " + token(clock, "uid-alice", true))
             .POST(HttpRequest.BodyPublishers.ofString("x".repeat(CompanionServer.MAX_BODY + 1))).build();
         assertError(http.send(big, HttpResponse.BodyHandlers.ofString()), 413, "payload_too_large");
 
@@ -323,11 +362,14 @@ public class CompanionServerTest {
         HttpResponse<String> last = post("/api/v1/session", "bad");
         assertError(last, 429, "rate_limited");
         assertEquals("10", last.headers().firstValue("Retry-After").orElse(""));
+        int challengesLimited = 0;
+        for (int i = 0; i < 12; i++) if (post("/api/v1/session/challenge", null).statusCode() == 429) challengesLimited++;
+        assertTrue(challengesLimited >= 1);
     }
 
     @Test
     public void viewersAndDisconnect() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         assertEquals("snapshot", sse.next().name);
         assertEquals(List.of(new CompanionServer.Viewer("alice", "alice", PC1)), server.viewers());
         server.disconnect("alice");
@@ -337,7 +379,7 @@ public class CompanionServerTest {
 
     @Test
     public void stopClosesStreamsWithShutdown() throws Exception {
-        Sse sse = stream(session("uid-alice"), PC1);
+        Sse sse = stream(session("alice"), PC1);
         assertEquals("snapshot", sse.next().name);
         server.stop();
         assertClosed(sse, "shutdown");
@@ -372,14 +414,42 @@ public class CompanionServerTest {
         return CompanionWorld.publicId(id).orElseThrow();
     }
 
-    private static JsonNode payloadOf(String jwt) throws Exception {
-        return JSON.readTree(java.util.Base64.getUrlDecoder().decode(jwt.split("\\.")[1]));
-    }
-
-    private String session(String uid) throws Exception {
-        HttpResponse<String> r = post("/api/v1/session", token(clock, uid, true));
+    /** A full login: challenge, the player's rules-checked record write, then the exchange. */
+    private String session(String accountKey) throws Exception {
+        String nonce = challenge();
+        login(store, clock, CAMPAIGN, accountKey, nonce, "gm");
+        HttpResponse<String> r = attempt(accountKey, nonce);
         assertEquals(r.body(), 200, r.statusCode());
         return JSON.readTree(r.body()).path("token").asText();
+    }
+
+    private String challenge() throws Exception {
+        HttpResponse<String> r = http.send(request("/api/v1/session/challenge", null).header("Origin", base)
+            .header("CF-Connecting-IP", nextClient()).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(r.body(), 200, r.statusCode());
+        JsonNode out = JSON.readTree(r.body());
+        assertEquals(CAMPAIGN, out.path("campaignId").asText());
+        assertEquals("gm", out.path("hostKey").asText());
+        return out.path("nonce").asText();
+    }
+
+    /** Each login comes from its own tunnelled client address so per-address rate limits stay out of the way. */
+    private String nextClient() {
+        return "10.0." + (clients / 250) + "." + (++clients % 250);
+    }
+
+    private static String body(String accountKey, String nonce) {
+        return JSON.createObjectNode().put("accountKey", accountKey).put("nonce", nonce).toString();
+    }
+
+    private HttpResponse<String> attempt(String accountKey, String nonce) throws Exception {
+        return attempt(body(accountKey, nonce));
+    }
+
+    private HttpResponse<String> attempt(String json) throws Exception {
+        return http.send(request("/api/v1/session", null).header("Origin", base).header("Content-Type", "application/json")
+            .header("CF-Connecting-IP", nextClient())
+            .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpRequest.Builder request(String path, String bearer) {

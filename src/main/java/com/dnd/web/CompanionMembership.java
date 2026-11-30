@@ -28,7 +28,6 @@ public final class CompanionMembership {
     private final Clock clock;
     private final long ttlMillis;
     private Map<String, Member> members;
-    private final Map<String, String> uidByKey = new HashMap<>();
     private long loadedAt;
 
     public CompanionMembership(CloudStore store, String campaignId, BooleanSupplier offline, Clock clock, long ttlMillis) {
@@ -45,23 +44,36 @@ public final class CompanionMembership {
         return Optional.ofNullable(current().get(accountKey));
     }
 
-    public synchronized Optional<Member> byUid(String uid) {
-        for (Member member : current().values()) {
-            String known = uidByKey.get(member.accountKey());
-            if (known == null) {
-                JsonNode profile = read("profiles/" + member.accountKey());
-                known = profile == null ? "" : profile.path("uid").asText("");
-                uidByKey.put(member.accountKey(), known);
-            }
-            if (!known.isEmpty() && known.equals(uid)) return Optional.of(member);
+    /** Re-reads the directory now and returns the member, bypassing the cache. */
+    public synchronized Optional<Member> freshByKey(String accountKey) {
+        members = null;
+        return byKey(accountKey);
+    }
+
+    /**
+     * A companion login record a player wrote with its own Firebase sign-in. Cloud rules only accept it from
+     * the verified owner of {@code accountKey} while that account is a member, and only let the host DM read it.
+     */
+    public record Login(String nonce, String hostKey, long createdAt) { }
+
+    /** Reads and deletes the login record for {@code accountKey}, so it can be used at most once. */
+    public synchronized Optional<Login> consumeLogin(String accountKey) {
+        String path = "companionLogins/" + campaignId + "/" + accountKey;
+        JsonNode node = read(path);
+        if (node == null || node.isNull() || node.isMissingNode()) return Optional.empty();
+        try {
+            store.delete(path);
+        } catch (RuntimeException e) {
+            throw new UnavailableException("The campaign directory can't be reached.");
         }
-        return Optional.empty();
+        if (!node.path("nonce").isTextual() || !node.path("hostKey").isTextual() || !node.path("createdAt").canConvertToLong())
+            return Optional.empty();
+        return Optional.of(new Login(node.path("nonce").asText(), node.path("hostKey").asText(), node.path("createdAt").asLong()));
     }
 
     /** Forces the next lookup to re-read the directory. */
     public synchronized void invalidate() {
         members = null;
-        uidByKey.clear();
     }
 
     private Map<String, Member> current() {

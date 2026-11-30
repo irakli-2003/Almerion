@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * Interop harness: a companion server on 127.0.0.1 with synthetic identities, an in-memory directory and a
- * moving synthetic map. Never touches Firebase or a tunnel. Usage: {@code SyntheticCompanionServer [port] [bundleDir]}.
+ * moving synthetic map. Never touches Firebase or a tunnel; the player's Firebase login write is simulated from stdin. Usage: {@code SyntheticCompanionServer [port] [bundleDir]}.
  */
 public final class SyntheticCompanionServer {
     private SyntheticCompanionServer() { }
@@ -43,7 +43,7 @@ public final class SyntheticCompanionServer {
             List.of(new Layer(null, "#336699", 0, 0, 12, 8, 0, 1.0), new Layer(null, "#884422", 5, 3, 2, 2, 1, 1.0)));
 
         CompanionServer server = new CompanionServer(new CompanionServer.Config(port, "camp1", "Synthetic campaign", "gm", bundle),
-            CompanionFixtures.verifier(clock), new CompanionMembership(store, "camp1", () -> false, clock, 0), assignments, clock);
+            new CompanionMembership(store, "camp1", () -> false, clock, 0), assignments, clock);
         server.start();
         Thread ticker = new Thread(() -> {
             for (int step = 0; !Thread.currentThread().isInterrupted(); step++) {
@@ -57,13 +57,20 @@ public final class SyntheticCompanionServer {
         ticker.start();
 
         System.out.println("Synthetic companion server: http://127.0.0.1:" + server.port() + "  (bundle " + bundle + ")");
-        System.out.println("Synthetic Firebase ID tokens (1 h; accepted only by this process):");
-        for (String[] who : new String[][] {{"alice (pc-1 Aria, pc-2 Bram)", "uid-alice", "true"},
-                {"bob (member, no grants)", "uid-bob", "true"}, {"carol (other campaign)", "uid-carol", "true"},
-                {"alice unverified", "uid-alice", "false"}}) {
-            System.out.println("  " + who[0] + ":\n    " + CompanionFixtures.token(clock, who[1], Boolean.parseBoolean(who[2])));
+        System.out.println("Accounts: alice (pc-1 Aria, pc-2 Bram), bob (member, no grants), carol (other campaign), gm (host).");
+        System.out.println("Login: POST /api/v1/session/challenge, then simulate the player's Firebase write by typing");
+        System.out.println("  login <accountKey> <nonce>");
+        System.out.println("here, then POST /api/v1/session {accountKey, nonce}. Press Ctrl+C to stop.");
+        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+        for (String line; (line = in.readLine()) != null; ) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length == 3 && parts[0].equals("login")) {
+                CompanionFixtures.login(store, clock, "camp1", parts[1], parts[2], "gm");
+                System.out.println("Wrote companionLogins/camp1/" + parts[1]);
+            } else if (!line.isBlank()) {
+                System.out.println("Usage: login <accountKey> <nonce>");
+            }
         }
-        System.out.println("Press Ctrl+C to stop.");
         Thread.currentThread().join();
     }
 

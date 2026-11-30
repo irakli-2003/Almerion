@@ -3,8 +3,7 @@ package com.dnd.web;
 import com.dnd.web.CompanionMembership.Member;
 import com.dnd.web.CompanionWorld.Frame;
 import com.dnd.web.CompanionWorld.View;
-import com.dnd.web.FirebaseIdTokenVerifier.Identity;
-import com.dnd.web.FirebaseIdTokenVerifier.InvalidTokenException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -62,6 +61,9 @@ public final class CompanionServer implements AutoCloseable {
     static final int MAX_STREAMS_PER_SESSION = 4;
     static final int MAX_SESSIONS = 256;
     static final int MAX_SESSIONS_PER_ACCOUNT = 8;
+    static final long CHALLENGE_MILLIS = 60_000;
+    static final long CLOCK_SKEW_MILLIS = 30_000;
+    static final int MAX_CHALLENGES = 512;
     static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
         + "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; "
         + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -82,17 +84,23 @@ public final class CompanionServer implements AutoCloseable {
      * read the campaign directory directly with the player's own Firebase sign-in.
      */
     public record Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir,
-                         String databaseUrl, String apiKey) {
+                         String databaseUrl, String apiKey, String projectId) {
         public Config {
             Objects.requireNonNull(campaignId);
             Objects.requireNonNull(hostKey);
             campaignName = Objects.toString(campaignName, "");
             databaseUrl = databaseOrigin(databaseUrl);
             apiKey = apiKey == null || !apiKey.matches("[A-Za-z0-9_-]{10,100}") ? null : apiKey;
+            projectId = projectId == null || !projectId.matches("[a-z0-9-]{1,64}") ? null : projectId;
+        }
+
+        public Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir,
+                      String databaseUrl, String apiKey) {
+            this(port, campaignId, campaignName, hostKey, bundleDir, databaseUrl, apiKey, null);
         }
 
         public Config(int port, String campaignId, String campaignName, String hostKey, Path bundleDir) {
-            this(port, campaignId, campaignName, hostKey, bundleDir, null, null);
+            this(port, campaignId, campaignName, hostKey, bundleDir, null, null, null);
         }
 
         /** Content-Security-Policy for every response. */
@@ -116,7 +124,6 @@ public final class CompanionServer implements AutoCloseable {
     }
 
     private final Config config;
-    private final FirebaseIdTokenVerifier verifier;
     private final CompanionMembership membership;
     private final CharacterAssignments assignments;
     private final TileRenderer tiles = new TileRenderer();
@@ -127,6 +134,8 @@ public final class CompanionServer implements AutoCloseable {
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
     private final RateLimiter apiLimit = new RateLimiter(60, 1.0);
     private final RateLimiter sessionLimit = new RateLimiter(10, 10 / 60.0);
+    private final RateLimiter challengeLimit = new RateLimiter(10, 10 / 60.0);
+    private final Map<String, Long> challenges = new java.util.HashMap<>();
     private final AtomicBoolean evaluationPending = new AtomicBoolean();
     private final Object evaluation = new Object();
     private volatile String publicOrigin;
@@ -135,10 +144,9 @@ public final class CompanionServer implements AutoCloseable {
     private ScheduledExecutorService scheduler;
     private volatile boolean stopped;
 
-    public CompanionServer(Config config, FirebaseIdTokenVerifier verifier, CompanionMembership membership,
+    public CompanionServer(Config config, CompanionMembership membership,
                            CharacterAssignments assignments, Clock clock) {
         this.config = Objects.requireNonNull(config);
-        this.verifier = Objects.requireNonNull(verifier);
         this.membership = Objects.requireNonNull(membership);
         this.assignments = Objects.requireNonNull(assignments);
         this.clock = Objects.requireNonNull(clock);
@@ -290,6 +298,12 @@ public final class CompanionServer implements AutoCloseable {
         String ip = clientIp(exchange);
         if (!apiLimit.take(ip)) throw rateLimited();
         if (path.equals("/api/v1/info") && method.equals("GET")) return sendJson(exchange, 200, info());
+        if (path.equals("/api/v1/session/challenge")) {
+            if (!method.equals("POST")) throw new HttpError(405, "bad_request", "Method not allowed.");
+            readBody(exchange);
+            if (!challengeLimit.take(ip)) throw rateLimited();
+            return sendJson(exchange, 200, challenge());
+        }
         if (path.equals("/api/v1/session")) {
             if (method.equals("POST")) {
                 if (!sessionLimit.take(ip)) throw rateLimited();
@@ -318,30 +332,70 @@ public final class CompanionServer implements AutoCloseable {
         out.put("api", 1);
         out.put("campaignId", config.campaignId());
         out.put("campaignName", config.campaignName());
-        out.put("firebaseProjectId", verifier.projectId());
+        out.put("firebaseProjectId", config.projectId());
         out.put("firebaseDatabaseUrl", config.databaseUrl());
         out.put("firebaseApiKey", config.apiKey());
         out.put("hostKey", config.hostKey());
         return out;
     }
 
-    private ObjectNode createSession(HttpExchange exchange) throws IOException {
-        readBody(exchange);
-        String token = bearer(exchange).orElseThrow(() -> new HttpError(401, "unauthenticated", "Sign in first."));
-        Identity identity;
-        try {
-            identity = verifier.verify(token);
-        } catch (InvalidTokenException e) {
-            if (e.unverifiedEmail()) throw new HttpError(403, "unverified", "Verify your email address first.");
-            throw new HttpError(401, "unauthenticated", "Your sign-in could not be verified.");
+    private ObjectNode challenge() {
+        long now = clock.millis();
+        byte[] raw = new byte[32];
+        RANDOM.nextBytes(raw);
+        String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        long expiresAt = now + CHALLENGE_MILLIS;
+        synchronized (challenges) {
+            challenges.values().removeIf(expiry -> expiry <= now);
+            if (challenges.size() >= MAX_CHALLENGES) throw rateLimited();
+            challenges.put(nonce, expiresAt);
         }
-        Member member = currentMember(() -> membership.byUid(identity.uid()));
+        ObjectNode out = json.createObjectNode();
+        out.put("nonce", nonce);
+        out.put("expiresAt", expiresAt);
+        out.put("campaignId", config.campaignId());
+        out.put("hostKey", config.hostKey());
+        out.put("loginPath", "almerion-cloud/companionLogins/" + config.campaignId() + "/{accountKey}");
+        return out;
+    }
+
+    private ObjectNode createSession(HttpExchange exchange) throws IOException {
+        if (bearer(exchange).isPresent())
+            throw new HttpError(400, "bad_request", "Do not send a sign-in token to the host.");
+        JsonNode body;
+        try {
+            body = json.readTree(readBody(exchange));
+        } catch (IOException e) {
+            throw new HttpError(400, "bad_request", "Malformed request.");
+        }
+        if (body == null || !body.isObject() || body.size() != 2 || !body.path("accountKey").isTextual() || !body.path("nonce").isTextual())
+            throw new HttpError(400, "bad_request", "Expected {accountKey, nonce}.");
+        String accountKey = body.path("accountKey").asText();
+        String nonce = body.path("nonce").asText();
+        if (!accountKey.matches("[a-z0-9_-]{1,768}") || !nonce.matches("[A-Za-z0-9_-]{43}"))
+            throw new HttpError(400, "bad_request", "Expected {accountKey, nonce}.");
+        long now = clock.millis();
+        Long expiry;
+        synchronized (challenges) {
+            expiry = challenges.remove(nonce);
+        }
+        if (expiry == null || expiry <= now) throw new HttpError(401, "invalid_login", "That sign-in attempt expired. Try again.");
+        CompanionMembership.Login login;
+        try {
+            login = membership.consumeLogin(accountKey).orElse(null);
+        } catch (CompanionMembership.UnavailableException e) {
+            throw new HttpError(503, "unavailable", "The campaign directory can't be reached right now.");
+        }
+        if (login == null || !MessageDigest.isEqual(login.nonce().getBytes(StandardCharsets.UTF_8), nonce.getBytes(StandardCharsets.UTF_8))
+                || !login.hostKey().equals(config.hostKey())
+                || login.createdAt() < expiry - CHALLENGE_MILLIS - CLOCK_SKEW_MILLIS || login.createdAt() > now + CLOCK_SKEW_MILLIS)
+            throw new HttpError(401, "invalid_login", "That sign-in attempt could not be confirmed. Try again.");
+        Member member = currentMember(() -> membership.freshByKey(accountKey));
         if (member == null || member.epoch() < 1)
             throw new HttpError(403, "not_member", "This account is not a member of the hosted campaign.");
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
         String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        long now = clock.millis();
         Session session = new Session(member.accountKey(), member.username(), member.epoch(), now + SESSION_MILLIS, now);
         synchronized (sessions) {
             sessions.values().removeIf(s -> s.expired(now) && s.streams.isEmpty());
@@ -512,7 +566,7 @@ public final class CompanionServer implements AutoCloseable {
         return token.isEmpty() ? Optional.empty() : Optional.of(token);
     }
 
-    private static void readBody(HttpExchange exchange) throws IOException {
+    private static byte[] readBody(HttpExchange exchange) throws IOException {
         String length = exchange.getRequestHeaders().getFirst("Content-Length");
         if (length != null) {
             try {
@@ -522,12 +576,13 @@ public final class CompanionServer implements AutoCloseable {
             }
         }
         try (InputStream in = exchange.getRequestBody()) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
-            long total = 0;
             for (int n; (n = in.read(buffer)) > 0; ) {
-                total += n;
-                if (total > MAX_BODY) throw new HttpError(413, "payload_too_large", "Request too large.");
+                if (out.size() + n > MAX_BODY) throw new HttpError(413, "payload_too_large", "Request too large.");
+                out.write(buffer, 0, n);
             }
+            return out.toByteArray();
         }
     }
 

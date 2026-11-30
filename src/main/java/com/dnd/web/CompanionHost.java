@@ -103,11 +103,9 @@ public final class CompanionHost {
 
     private void begin() {
         Clock clock = Clock.systemUTC();
-        FirebaseIdTokenVerifier verifier = new FirebaseIdTokenVerifier(context.projectId(),
-            new FirebaseIdTokenVerifier.GoogleKeys(clock), clock);
         CompanionMembership membership = new CompanionMembership(context.store(), context.campaignId(), context.offline(), clock, 5_000);
         server = new CompanionServer(new CompanionServer.Config(options.port(), context.campaignId(), context.campaignName(),
-            context.hostKey(), options.bundleDir(), context.databaseUrl(), context.apiKey()), verifier, membership, assignments, clock);
+            context.hostKey(), options.bundleDir(), context.databaseUrl(), context.apiKey(), context.projectId()), membership, assignments, clock);
         serverState = State.STARTING;
         try {
             server.start();

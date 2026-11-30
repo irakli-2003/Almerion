@@ -767,7 +767,7 @@ Coverage: `UpgradeRequestsTest`, `UpgradeRequestsUiTest`, `LanSessionServerTest`
 
 - `com.dnd.web` holds an opt-in HTTP and SSE server. It has no JavaFX dependency, so a later headless `--host` mode can reuse it.
   - It binds to `127.0.0.1:8787` and is exposed through a user-run Cloudflare tunnel.
-  - It verifies Firebase ID tokens locally and streams per-character, visible-only map projections.
+  - Players log in with a single-use nonce they write to `companionLogins` under their own Firebase sign-in; their ID token never reaches the host. It streams per-character, visible-only map projections.
 - The UI is `ui/scenes/WebCompanionWindow`, reached from **DM menu → 🌐 Live maps on the web**.
   - Hosting is allowed only for app admins (`hostingAdmins`) or when `hostingPolicy/anyGm` is set. The Firebase rules enforce this.
   - The server stops when the app closes or the campaign changes (`CompanionHost.stopUnlessFor`).

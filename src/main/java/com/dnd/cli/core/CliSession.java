@@ -41,6 +41,7 @@ public class CliSession {
         this.campaignContext = campaignContext;
         // A local-network session only ever shows the campaign it was started for.
         com.dnd.lan.LanSessionServer.stopUnlessFor(campaignContext == null ? null : campaignContext.getPath());
+        com.dnd.web.CompanionHost.stopUnlessFor(campaignContext == null ? null : campaignContext.getPath());
     }
 
     public String getActivePlayerCharacterId() {

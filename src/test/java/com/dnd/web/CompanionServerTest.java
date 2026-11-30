@@ -1,0 +1,471 @@
+package com.dnd.web;
+
+import com.dnd.web.CompanionFixtures.MemoryStore;
+import com.dnd.web.CompanionFixtures.TestClock;
+import com.dnd.web.CompanionWorld.Art;
+import com.dnd.web.CompanionWorld.Cell;
+import com.dnd.web.CompanionWorld.Frame;
+import com.dnd.web.CompanionWorld.Layer;
+import com.dnd.web.CompanionWorld.Token;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import static com.dnd.web.CompanionFixtures.JSON;
+import static com.dnd.web.CompanionFixtures.member;
+import static com.dnd.web.CompanionFixtures.token;
+import static org.junit.Assert.*;
+
+/** The companion server over real HTTP on 127.0.0.1, with synthetic identities and maps. */
+public class CompanionServerTest {
+    private static final String CAMPAIGN = "camp1";
+    private static final String PC1 = "pc-1";
+    private static final String PC2 = "pc-2";
+
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    private final TestClock clock = new TestClock();
+    private final MemoryStore store = new MemoryStore();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private CharacterAssignments assignments;
+    private CompanionServer server;
+    private Path bundle;
+    private Art art;
+    private String base;
+
+    @Before
+    public void start() throws Exception {
+        member(store, CAMPAIGN, "gm", "uid-gm", "DM", 1);
+        member(store, CAMPAIGN, "alice", "uid-alice", "PLAYER", 1);
+        member(store, CAMPAIGN, "bob", "uid-bob", "PLAYER", 3);
+        member(store, CAMPAIGN, "fresh", "uid-fresh", "PLAYER", 0);
+        member(store, "other", "carol", "uid-carol", "PLAYER", 1);
+        assignments = new CharacterAssignments(temp.getRoot().toPath().resolve("assignments.json"));
+        assignments.grant("alice", 1, PC1, "gm");
+        assignments.grant("bob", 3, PC2, "gm");
+        Path campaignRoot = temp.newFolder("campaign").toPath();
+        bundle = temp.newFolder("bundle").toPath();
+        Files.writeString(bundle.resolve("index.html"), "<!doctype html><title>companion</title>");
+        Files.writeString(temp.getRoot().toPath().resolve("secret.txt"), "secret");
+        art = new Art(campaignRoot, "map1.s1", List.of(new Layer(null, "#336699", 0, 0, 4, 4, 0, 1.0)));
+        server = new CompanionServer(new CompanionServer.Config(0, CAMPAIGN, "Test campaign", "gm", bundle),
+            CompanionFixtures.verifier(clock), new CompanionMembership(store, CAMPAIGN, () -> false, clock, 0),
+            assignments, clock);
+        server.start();
+        base = "http://127.0.0.1:" + server.port();
+        server.publish(world(1));
+    }
+
+    @After
+    public void stop() {
+        server.stop();
+    }
+
+    // ── Authentication and membership ───────────────────────────────────────
+
+    @Test
+    public void sessionRequiresAVerifiedMemberToken() throws Exception {
+        assertError(post("/api/v1/session", null), 401, "unauthenticated");
+        assertError(post("/api/v1/session", "not.a.token"), 401, "unauthenticated");
+        assertError(post("/api/v1/session", token(clock, "uid-alice", false)), 403, "unverified");
+        assertError(post("/api/v1/session", token(clock, "uid-stranger", true)), 403, "not_member");
+        assertError(post("/api/v1/session", token(clock, "uid-carol", true)), 403, "not_member");
+        assertError(post("/api/v1/session", token(clock, "uid-fresh", true)), 403, "not_member");
+        String forged = CompanionFixtures.sign(JSON.createObjectNode().put("alg", "RS256").put("kid", "k1"),
+            (com.fasterxml.jackson.databind.node.ObjectNode) payloadOf(token(clock, "uid-alice", true)),
+            CompanionFixtures.keys());
+        assertError(post("/api/v1/session", forged), 401, "unauthenticated");
+
+        JsonNode session = JSON.readTree(post("/api/v1/session", token(clock, "uid-alice", true)).body());
+        assertEquals("alice", session.path("accountKey").asText());
+        assertEquals(CAMPAIGN, session.path("campaignId").asText());
+        assertTrue(session.path("token").asText().length() >= 40);
+        assertError(get("/api/v1/characters", "wrong-session"), 401, "unauthenticated");
+    }
+
+    @Test
+    public void tokensForAnotherProjectOrExpiredAreRejected() {
+        FirebaseIdTokenVerifier other = new FirebaseIdTokenVerifier("someone-else", kid -> null, clock);
+        String token = token(clock, "uid-alice", true);
+        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class, () -> other.verify(token));
+        clock.advance(3_601_000);
+        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class,
+            () -> CompanionFixtures.verifier(clock).verify(token));
+        String none = Base64Url.of("{\"alg\":\"none\",\"kid\":\"k1\"}") + "." + token.split("\\.")[1] + ".";
+        assertThrows(FirebaseIdTokenVerifier.InvalidTokenException.class,
+            () -> CompanionFixtures.verifier(clock).verify(none));
+    }
+
+    @Test
+    public void charactersListsOnlyCurrentGrants() throws Exception {
+        String alice = session("uid-alice");
+        JsonNode list = JSON.readTree(get("/api/v1/characters", alice).body()).path("characters");
+        assertEquals(1, list.size());
+        assertEquals(publicId(PC1), list.get(0).path("characterId").asText());
+        assertEquals("Aria", list.get(0).path("name").asText());
+        assertTrue(list.get(0).path("available").asBoolean());
+        assertError(get("/api/v1/characters/" + publicId(PC2) + "/stream", alice), 404, "not_assigned");
+        assertError(get("/api/v1/characters/" + publicId("nope") + "/stream", alice), 404, "not_assigned");
+        assertError(get("/api/v1/characters/@@/stream", alice), 404, "not_found");
+    }
+
+    @Test
+    public void sessionsExpire() throws Exception {
+        String alice = session("uid-alice");
+        Sse sse = stream(alice, PC1);
+        assertEquals("snapshot", sse.next().name);
+        clock.advance(CompanionServer.SESSION_MILLIS + 1);
+        server.publish(world(2));
+        assertClosed(sse, "expired");
+        assertError(get("/api/v1/characters", alice), 401, "unauthenticated");
+    }
+
+    // ── Streams ─────────────────────────────────────────────────────────────
+
+    @Test
+    public void streamSendsVisibleSnapshotThenDeltas() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        Event snapshot = sse.next();
+        assertEquals("snapshot", snapshot.name);
+        JsonNode data = snapshot.data;
+        assertEquals(1, data.path("seq").asLong());
+        assertEquals(10, data.path("map").path("width").asInt());
+        assertEquals(48, data.path("map").path("cellSize").asInt());
+        assertEquals(2, data.path("cells").size());
+        for (JsonNode c : data.path("cells")) {
+            assertTrue(c.has("t") && c.has("b") && c.has("art"));
+            assertTrue(c.path("x").asInt() < 4);
+        }
+        assertEquals(2, data.path("tokens").size());
+        JsonNode self = data.path("tokens").get(0);
+        assertEquals("Aria", self.path("label").asText());
+        assertTrue(self.path("self").asBoolean());
+        assertTrue(self.path("id").asText().matches("[A-Za-z0-9]{1,16}"));
+        assertFalse(snapshot.raw.contains("goblin-secret"));
+
+        server.publish(world(2));
+        Event delta = sse.next();
+        assertEquals("delta", delta.name);
+        assertEquals(data.path("streamId").asText(), delta.data.path("streamId").asText());
+        assertEquals(2, delta.data.path("seq").asLong());
+        assertEquals(1, delta.data.path("reveal").size());
+        assertEquals(0, delta.data.path("hide").size());
+        assertEquals(1, delta.data.path("upsert").size());
+        assertEquals(0, delta.data.path("remove").size());
+    }
+
+    @Test
+    public void unavailableIsNotTerminalAndAFreshSnapshotFollows() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        String first = sse.next().data.path("streamId").asText();
+        server.publish(world(1, Map.of(PC1, new CompanionWorld.Unavailable("not_on_map"))));
+        Event status = sse.next();
+        assertEquals("status", status.name);
+        assertEquals("unavailable", status.data.path("state").asText());
+        assertEquals("not_on_map", status.data.path("reason").asText());
+        server.publish(world(1));
+        Event again = sse.next();
+        assertEquals("snapshot", again.name);
+        assertNotEquals(first, again.data.path("streamId").asText());
+        assertEquals(1, again.data.path("seq").asLong());
+    }
+
+    @Test
+    public void revokeDuringAStreamClosesItImmediately() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        assertEquals("snapshot", sse.next().name);
+        Thread churn = new Thread(() -> {
+            for (int i = 0; i < 200 && !Thread.currentThread().isInterrupted(); i++) server.publish(world(1 + i % 2));
+        });
+        churn.start();
+        assignments.revoke("alice", PC1);
+        churn.join();
+        Event e;
+        do { e = sse.next(); } while (!e.name.equals("closed"));
+        assertEquals("revoked", e.data.path("reason").asText());
+        assertNull(sse.poll(500));
+        assertError(get("/api/v1/characters/" + publicId(PC1) + "/stream", session("uid-alice")), 404, "not_assigned");
+    }
+
+    @Test
+    public void removedThenRejoinedMemberNeedsAFreshGrant() throws Exception {
+        String alice = session("uid-alice");
+        Sse sse = stream(alice, PC1);
+        assertEquals("snapshot", sse.next().name);
+        store.delete("campaigns/" + CAMPAIGN + "/members/alice");
+        server.membershipChanged();
+        assertClosed(sse, "membership");
+        assertError(get("/api/v1/characters", alice), 401, "unauthenticated");
+        assertError(post("/api/v1/session", token(clock, "uid-alice", true)), 403, "not_member");
+
+        member(store, CAMPAIGN, "alice", "uid-alice", "PLAYER", 2);
+        server.membershipChanged();
+        String rejoined = session("uid-alice");
+        assertEquals(0, JSON.readTree(get("/api/v1/characters", rejoined).body()).path("characters").size());
+        assertError(get("/api/v1/characters/" + publicId(PC1) + "/stream", rejoined), 404, "not_assigned");
+        assignments.grant("alice", 2, PC1, "gm");
+        assertEquals(1, JSON.readTree(get("/api/v1/characters", rejoined).body()).path("characters").size());
+        assertFalse(assignments.allows("alice", 1, PC1));
+    }
+
+    @Test
+    public void deletedOrRenamedCharacterClosesTheStream() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        assertEquals("snapshot", sse.next().name);
+        server.publish(new CompanionWorld(Map.of(PC2, "Bram"), Map.of(), art));
+        assertClosed(sse, "character");
+        assignments.retainCharacters(List.of(PC2, "pc-1-renamed"));
+        assertFalse(assignments.allows("alice", 1, PC1));
+        assertFalse(assignments.allows("alice", 1, "pc-1-renamed"));
+    }
+
+    @Test
+    public void unreachableDirectoryPausesInsteadOfLeaking() throws Exception {
+        String alice = session("uid-alice");
+        Sse sse = stream(alice, PC1);
+        assertEquals("snapshot", sse.next().name);
+        store.failing = true;
+        server.publish(world(2));
+        Event status = sse.next();
+        assertEquals("status", status.name);
+        assertEquals("directory_unavailable", status.data.path("reason").asText());
+        assertError(get("/api/v1/characters", alice), 503, "unavailable");
+    }
+
+    // ── Tiles ───────────────────────────────────────────────────────────────
+
+    @Test
+    public void tilesAreServedOnlyForVisibleCells() throws Exception {
+        String alice = session("uid-alice");
+        HttpResponse<byte[]> tile = http.send(request("/api/v1/characters/" + publicId(PC1) + "/tiles/1/1.png", alice).build(),
+            HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, tile.statusCode());
+        assertEquals("image/png", tile.headers().firstValue("Content-Type").orElse(""));
+        assertTrue(tile.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        assertEquals((byte) 0x89, tile.body()[0]);
+        assertError(get("/api/v1/characters/" + publicId(PC1) + "/tiles/3/3.png", alice), 404, "not_found");
+        assertError(get("/api/v1/characters/" + publicId(PC2) + "/tiles/1/1.png", alice), 404, "not_assigned");
+        assertError(get("/api/v1/characters/" + publicId(PC1) + "/tiles/1/1.png", null), 401, "unauthenticated");
+    }
+
+    // ── Hardening ───────────────────────────────────────────────────────────
+
+    @Test
+    public void rejectsForeignHostsOriginsAndOversizedBodies() throws Exception {
+        assertTrue(raw("GET /api/v1/info HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n").startsWith("HTTP/1.1 421"));
+        assertTrue(raw("GET /api/v1/info HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nConnection: close\r\n\r\n")
+            .startsWith("HTTP/1.1 200"));
+        server.setPublicOrigin("https://abc-def.trycloudflare.com");
+        assertTrue(raw("GET /api/v1/info HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nConnection: close\r\n\r\n")
+            .startsWith("HTTP/1.1 200"));
+
+        HttpRequest noOrigin = HttpRequest.newBuilder(URI.create(base + "/api/v1/session"))
+            .header("Authorization", "Bearer " + token(clock, "uid-alice", true)).POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(http.send(noOrigin, HttpResponse.BodyHandlers.ofString()), 403, "forbidden_origin");
+        HttpRequest evil = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", "https://evil.example")
+            .header("Authorization", "Bearer " + token(clock, "uid-alice", true)).POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertError(http.send(evil, HttpResponse.BodyHandlers.ofString()), 403, "forbidden_origin");
+        HttpRequest big = HttpRequest.newBuilder(URI.create(base + "/api/v1/session")).header("Origin", base)
+            .header("Authorization", "Bearer " + token(clock, "uid-alice", true))
+            .POST(HttpRequest.BodyPublishers.ofString("x".repeat(CompanionServer.MAX_BODY + 1))).build();
+        assertError(http.send(big, HttpResponse.BodyHandlers.ofString()), 413, "payload_too_large");
+
+        HttpResponse<String> info = get("/api/v1/info", null);
+        assertEquals("no-store", info.headers().firstValue("Cache-Control").orElse(""));
+        assertTrue(info.headers().firstValue("Content-Security-Policy").orElse("").contains("frame-ancestors 'none'"));
+        assertEquals("nosniff", info.headers().firstValue("X-Content-Type-Options").orElse(""));
+        assertFalse(info.body().contains("uid-"));
+    }
+
+    @Test
+    public void staticBundleCannotEscapeItsFolder() throws Exception {
+        String host = "Host: 127.0.0.1:" + server.port() + "\r\nConnection: close\r\n\r\n";
+        assertTrue(raw("GET / HTTP/1.1\r\n" + host).contains("companion"));
+        assertTrue(raw("GET /campaign/live HTTP/1.1\r\n" + host).contains("companion"));
+        for (String path : List.of("/../secret.txt", "/%2e%2e/secret.txt", "/..%5csecret.txt", "/a/../../secret.txt",
+                "/C:/Windows/win.ini")) {
+            String response = raw("GET " + path + " HTTP/1.1\r\n" + host);
+            assertFalse(path, response.contains("secret\r\n") || response.endsWith("secret"));
+            assertTrue(path + " -> " + response.lines().findFirst().orElse(""),
+                response.startsWith("HTTP/1.1 400") || response.startsWith("HTTP/1.1 404"));
+        }
+        assertTrue(raw("GET /missing.js HTTP/1.1\r\n" + host).startsWith("HTTP/1.1 404"));
+    }
+
+    @Test
+    public void sessionCreationIsRateLimited() throws Exception {
+        int limited = 0;
+        for (int i = 0; i < 14; i++) if (post("/api/v1/session", "bad").statusCode() == 429) limited++;
+        assertTrue(limited >= 3);
+        HttpResponse<String> last = post("/api/v1/session", "bad");
+        assertError(last, 429, "rate_limited");
+        assertEquals("10", last.headers().firstValue("Retry-After").orElse(""));
+    }
+
+    @Test
+    public void viewersAndDisconnect() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        assertEquals("snapshot", sse.next().name);
+        assertEquals(List.of(new CompanionServer.Viewer("alice", "alice", PC1)), server.viewers());
+        server.disconnect("alice");
+        assertClosed(sse, "expired");
+        assertTrue(server.sessionAccounts().isEmpty());
+    }
+
+    @Test
+    public void stopClosesStreamsWithShutdown() throws Exception {
+        Sse sse = stream(session("uid-alice"), PC1);
+        assertEquals("snapshot", sse.next().name);
+        server.stop();
+        assertClosed(sse, "shutdown");
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private CompanionWorld world(int step) {
+        return world(step, Map.of());
+    }
+
+    /** Alice's Aria stands at (1,1); in step 2 she sees one more cell and has moved. */
+    private CompanionWorld world(int step, Map<String, CompanionWorld.View> overrides) {
+        List<Cell> cells = new ArrayList<>(List.of(cell(1, 1), cell(2, 1)));
+        if (step == 2) cells.add(cell(2, 2));
+        int ariaX = step == 2 ? 2 : 1;
+        List<Token> tokens = List.of(new Token("a:aria", "Aria", ariaX, 1, "player", true),
+            new Token("a:goblin", "Monster", 2, 1, "monster", false));
+        Map<String, CompanionWorld.View> views = new java.util.HashMap<>();
+        views.put(PC1, new Frame("map1.s1", "Synthetic keep", 10, 10, cells, tokens));
+        views.put(PC2, new Frame("map1.s1", "Synthetic keep", 10, 10, List.of(cell(8, 8)),
+            List.of(new Token("a:goblin-secret", "Monster", 8, 8, "monster", false))));
+        views.putAll(overrides);
+        return new CompanionWorld(Map.of(PC1, "Aria", PC2, "Bram"), views, art);
+    }
+
+    private Cell cell(int x, int y) {
+        return new Cell(x, y, "NORMAL", false, TileRenderer.artVersion(art, x, y));
+    }
+
+    private static String publicId(String id) {
+        return CompanionWorld.publicId(id).orElseThrow();
+    }
+
+    private static JsonNode payloadOf(String jwt) throws Exception {
+        return JSON.readTree(java.util.Base64.getUrlDecoder().decode(jwt.split("\\.")[1]));
+    }
+
+    private String session(String uid) throws Exception {
+        HttpResponse<String> r = post("/api/v1/session", token(clock, uid, true));
+        assertEquals(r.body(), 200, r.statusCode());
+        return JSON.readTree(r.body()).path("token").asText();
+    }
+
+    private HttpRequest.Builder request(String path, String bearer) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(10));
+        if (bearer != null) b.header("Authorization", "Bearer " + bearer);
+        return b;
+    }
+
+    private HttpResponse<String> get(String path, String bearer) throws Exception {
+        return http.send(request(path, bearer).GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(String path, String bearer) throws Exception {
+        return http.send(request(path, bearer).header("Origin", base).POST(HttpRequest.BodyPublishers.noBody()).build(),
+            HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void assertError(HttpResponse<String> response, int status, String code) throws Exception {
+        assertEquals(response.body(), status, response.statusCode());
+        assertEquals(code, JSON.readTree(response.body()).path("error").asText());
+    }
+
+    private String raw(String request) throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            OutputStream out = socket.getOutputStream();
+            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void assertClosed(Sse sse, String reason) throws Exception {
+        Event e;
+        do { e = sse.next(); } while (!e.name.equals("closed"));
+        assertEquals(reason, e.data.path("reason").asText());
+    }
+
+    record Event(String name, JsonNode data, String raw) { }
+
+    private Sse stream(String session, String characterId) throws Exception {
+        HttpResponse<InputStream> r = http.send(request("/api/v1/characters/" + publicId(characterId) + "/stream", session)
+            .timeout(Duration.ofSeconds(60)).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, r.statusCode());
+        assertTrue(r.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream"));
+        return new Sse(r.body());
+    }
+
+    /** Reads SSE frames on a daemon thread. */
+    static final class Sse {
+        private final BlockingQueue<Event> events = new LinkedBlockingQueue<>();
+
+        Sse(InputStream in) {
+            Thread t = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String name = null;
+                    String data = null;
+                    for (String line; (line = reader.readLine()) != null; ) {
+                        if (line.startsWith("event: ")) name = line.substring(7);
+                        else if (line.startsWith("data: ")) data = line.substring(6);
+                        else if (line.isEmpty() && name != null) {
+                            events.add(new Event(name, JSON.readTree(data), data));
+                            name = null;
+                            data = null;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Stream ended.
+                }
+            }, "test-sse");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        Event next() throws InterruptedException {
+            Event e = events.poll(10, TimeUnit.SECONDS);
+            assertNotNull("no SSE event", e);
+            return e;
+        }
+
+        Event poll(long millis) throws InterruptedException { return events.poll(millis, TimeUnit.MILLISECONDS); }
+    }
+
+    static final class Base64Url {
+        static String of(String s) {
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+}

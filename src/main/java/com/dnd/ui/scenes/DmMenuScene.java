@@ -102,7 +102,13 @@ public class DmMenuScene extends BaseScene {
                 uiSession.getCurrentUser() == null ? "" : uiSession.getCurrentUser().getUsername())),
             btn("Notifications", () -> PrivateFilesUi.notifications(this)),
             SessionChatUi.button(this),
-            UpgradeRequestsUi.button(this));
+            UpgradeRequestsUi.button(this),
+            btn("🌐 Live maps on the web" + (WebCompanionWindow.hosting() ? "  ●" : ""), () -> {
+                var ctx = uiSession.getSession().getCampaignContext();
+                WebCompanionWindow.open(this, uiSession.campaignRoot(),
+                    uiSession.getCurrentUser() == null ? "" : uiSession.getCurrentUser().getUsername(),
+                    ctx != null ? ctx.getName() : null);
+            }));
         VBox play = toolGroup("At the table",
             btn("📡 Host Session" + (uiSession.getSession().isOnline() || com.dnd.lan.LanSessionServer.current() != null ? "  ●" : ""),
                 () -> uiSession.getRouter().goTo(SceneType.DM_ONLINE_SESSION)),

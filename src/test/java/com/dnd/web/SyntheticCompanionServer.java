@@ -1,0 +1,83 @@
+package com.dnd.web;
+
+import com.dnd.web.CompanionFixtures.MemoryStore;
+import com.dnd.web.CompanionFixtures.TestClock;
+import com.dnd.web.CompanionWorld.Art;
+import com.dnd.web.CompanionWorld.Cell;
+import com.dnd.web.CompanionWorld.Frame;
+import com.dnd.web.CompanionWorld.Layer;
+import com.dnd.web.CompanionWorld.Token;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Interop harness: a companion server on 127.0.0.1 with synthetic identities, an in-memory directory and a
+ * moving synthetic map. Never touches Firebase or a tunnel. Usage: {@code SyntheticCompanionServer [port] [bundleDir]}.
+ */
+public final class SyntheticCompanionServer {
+    private SyntheticCompanionServer() { }
+
+    public static void main(String[] args) throws Exception {
+        int port = args.length > 0 ? Integer.parseInt(args[0]) : 8787;
+        Path work = Files.createTempDirectory("almerion-synthetic");
+        Path bundle = args.length > 1 ? Path.of(args[1]) : Files.createDirectories(work.resolve("bundle"));
+        if (!Files.exists(bundle.resolve("index.html")))
+            Files.writeString(bundle.resolve("index.html"), "<!doctype html><title>synthetic companion</title>");
+
+        TestClock clock = new TestClock();
+        clock.millis.set(System.currentTimeMillis());
+        MemoryStore store = new MemoryStore();
+        CompanionFixtures.member(store, "camp1", "gm", "uid-gm", "DM", 1);
+        CompanionFixtures.member(store, "camp1", "alice", "uid-alice", "PLAYER", 1);
+        CompanionFixtures.member(store, "camp1", "bob", "uid-bob", "PLAYER", 1);
+        CompanionFixtures.member(store, "other", "carol", "uid-carol", "PLAYER", 1);
+        CharacterAssignments assignments = new CharacterAssignments(work.resolve("assignments.json"));
+        assignments.grant("alice", 1, "pc-1", "gm");
+        assignments.grant("alice", 1, "pc-2", "gm");
+        Art art = new Art(Files.createDirectories(work.resolve("campaign")), "map1.s1",
+            List.of(new Layer(null, "#336699", 0, 0, 12, 8, 0, 1.0), new Layer(null, "#884422", 5, 3, 2, 2, 1, 1.0)));
+
+        CompanionServer server = new CompanionServer(new CompanionServer.Config(port, "camp1", "Synthetic campaign", "gm", bundle),
+            CompanionFixtures.verifier(clock), new CompanionMembership(store, "camp1", () -> false, clock, 0), assignments, clock);
+        server.start();
+        Thread ticker = new Thread(() -> {
+            for (int step = 0; !Thread.currentThread().isInterrupted(); step++) {
+                clock.millis.set(System.currentTimeMillis());
+                server.publish(world(step % 10, art));
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            }
+        }, "synthetic-ticker");
+        ticker.setDaemon(true);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { ticker.interrupt(); server.stop(); }));
+        ticker.start();
+
+        System.out.println("Synthetic companion server: http://127.0.0.1:" + server.port() + "  (bundle " + bundle + ")");
+        System.out.println("Synthetic Firebase ID tokens (1 h; accepted only by this process):");
+        for (String[] who : new String[][] {{"alice (pc-1 Aria, pc-2 Bram)", "uid-alice", "true"},
+                {"bob (member, no grants)", "uid-bob", "true"}, {"carol (other campaign)", "uid-carol", "true"},
+                {"alice unverified", "uid-alice", "false"}}) {
+            System.out.println("  " + who[0] + ":\n    " + CompanionFixtures.token(clock, who[1], Boolean.parseBoolean(who[2])));
+        }
+        System.out.println("Press Ctrl+C to stop.");
+        Thread.currentThread().join();
+    }
+
+    /** Aria walks east along row 2, revealing cells; Bram is never placed (status not_on_map). */
+    private static CompanionWorld world(int step, Art art) {
+        int ariaX = 1 + step;
+        List<Cell> cells = new ArrayList<>();
+        for (int x = Math.max(0, ariaX - 2); x <= Math.min(11, ariaX + 2); x++)
+            for (int y = 0; y < 5; y++) cells.add(new Cell(x, y, y == 0 ? "DIFFICULT" : "NORMAL", y == 0, TileRenderer.artVersion(art, x, y)));
+        List<Token> tokens = new ArrayList<>(List.of(new Token("a:aria", "Aria", ariaX, 2, "player", true)));
+        if (Math.abs(ariaX - 6) <= 2) tokens.add(new Token("a:goblin", "Monster", 6, 3, "monster", false));
+        Map<String, CompanionWorld.View> views = new HashMap<>();
+        views.put("pc-1", new Frame("map1.s1", "Synthetic keep", 12, 8, cells, tokens));
+        views.put("pc-2", new CompanionWorld.Unavailable("not_on_map"));
+        return new CompanionWorld(Map.of("pc-1", "Aria", "pc-2", "Bram"), views, art);
+    }
+}

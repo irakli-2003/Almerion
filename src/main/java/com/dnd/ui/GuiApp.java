@@ -48,6 +48,7 @@ public class GuiApp extends Application {
         };
         primaryStage.setOnCloseRequest(e -> {
             e.consume();
+            if (!com.dnd.ui.scenes.WebCompanionWindow.confirmClose()) return;
             uiSession.getRouter().leaveCampaign(close);
         });
         uiSession.getRouter().goTo(SceneType.LOGIN);
@@ -82,6 +83,8 @@ public class GuiApp extends Application {
         com.dnd.sync.CampaignSyncService.shared().shutdown(20_000);
         com.dnd.ui.music.MusicPlayer.get().shutdown();
         com.dnd.lan.LanSessionServer.stopShared();
+        var companion = com.dnd.web.CompanionHost.current();
+        if (companion != null) companion.stop();
     }
 
     public static void launch(String[] args) {

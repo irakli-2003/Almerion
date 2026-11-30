@@ -763,6 +763,18 @@ Coverage: `UpgradeRequestsTest`, `UpgradeRequestsUiTest`, `LanSessionServerTest`
   `/api/info`. Keep visible text out of `sheet.html` and add it to `LABELS` instead.
 - Tests: `LanSessionServerTest`, `SessionSnapshotTest`.
 
+### Web companion (live maps for players)
+
+- `com.dnd.web` holds an opt-in HTTP and SSE server. It has no JavaFX dependency, so a later headless `--host` mode can reuse it.
+  - It binds to `127.0.0.1:8787` and is exposed through a user-run Cloudflare tunnel.
+  - It verifies Firebase ID tokens locally and streams per-character, visible-only map projections.
+- The UI is `ui/scenes/WebCompanionWindow`, reached from **DM menu → 🌐 Live maps on the web**.
+  - Hosting is allowed only for app admins (`hostingAdmins`) or when `hostingPolicy/anyGm` is set. The Firebase rules enforce this.
+  - The server stops when the app closes or the campaign changes (`CompanionHost.stopUnlessFor`).
+- The contract, hosting setup and policies are in `Documentation/web-companion-server.md`.
+- Tests: `CompanionServerTest`, `CompanionPartsTest`, and the emulator `cloud-rules.mjs`.
+  - `SyntheticCompanionServer` (test scope) runs a synthetic server for web-client interop testing.
+
 ---
 
 ## 8. Building the Windows installer

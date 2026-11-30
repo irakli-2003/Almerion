@@ -1,0 +1,201 @@
+package com.dnd.web;
+
+import com.dnd.model.character.PlayerCharacter;
+import com.dnd.model.world.map.CharacterSightSettings;
+import com.dnd.model.world.map.CharacterVisibility;
+import com.dnd.model.world.map.GameMap;
+import com.dnd.model.world.map.MonsterToken;
+import com.dnd.model.world.map.PlayerToken;
+import com.dnd.web.CompanionFixtures.MemoryStore;
+import com.dnd.web.CompanionWorld.Cell;
+import com.dnd.web.CompanionWorld.Frame;
+import com.dnd.web.CompanionWorld.Token;
+import com.dnd.web.CompanionWorld.Unavailable;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static com.dnd.web.CompanionFixtures.JSON;
+import static org.junit.Assert.*;
+
+public class CompanionPartsTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    // ── Projection from the real map model ──────────────────────────────────
+
+    @Test
+    public void worldContainsOnlyWhatEachCharacterSees() {
+        GameMap map = new GameMap("map1", "Synthetic keep", 6, 1);
+        for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
+        map.getCell(3, 0).setSightBlocking(true);
+        PlayerToken aria = player("pc-1", "Aria", "tok-aria");
+        aria.setSightSettings(new CharacterSightSettings(5, Set.of(), Set.of(new CharacterVisibility.Cell(2, 0))));
+        map.placeObject(aria, 0, 0);
+        MonsterToken near = new MonsterToken();
+        near.setInstanceId("goblin-near");
+        map.placeObject(near, 1, 0);
+        MonsterToken hidden = new MonsterToken();
+        hidden.setInstanceId("goblin-hidden");
+        map.placeObject(hidden, 5, 0);
+        PlayerToken blind = player("pc-3", "Cato", "tok-cato");
+        blind.setSightSettings(null);
+        map.placeObject(blind, 4, 0);
+
+        CompanionWorld world = CompanionWorlds.build(map, "scene", temp.getRoot().toPath(),
+            Map.of("pc-1", "Aria", "pc-2", "Bram", "pc-3", "Cato"), List.of("pc-1", "pc-2", "pc-3"));
+        Frame frame = (Frame) world.views().get("pc-1");
+        assertEquals(Set.of(0, 1, 3), Set.copyOf(frame.cells().stream().map(Cell::x).toList()));
+        assertTrue(frame.cell(3, 0).orElseThrow().blocks());
+        assertEquals(Set.of("Aria", "Monster"), Set.copyOf(frame.tokens().stream().map(Token::label).toList()));
+        Token self = frame.tokens().stream().filter(Token::self).findFirst().orElseThrow();
+        assertEquals("Aria", self.label());
+        assertEquals("player", self.kind());
+        assertEquals("monster", frame.tokens().stream().filter(t -> !t.self()).findFirst().orElseThrow().kind());
+        assertFalse(frame.tokens().stream().anyMatch(t -> t.x() == 5));
+        assertEquals(new Unavailable("not_on_map"), world.views().get("pc-2"));
+        assertEquals(new Unavailable("sight_not_configured"), world.views().get("pc-3"));
+
+        PlayerToken twin = player("pc-1", "Aria", "tok-twin");
+        twin.setSightSettings(CharacterSightSettings.initial());
+        map.placeObject(twin, 2, 0);
+        assertEquals(new Unavailable("ambiguous_token"), CompanionWorlds.build(map, "scene", temp.getRoot().toPath(),
+            Map.of("pc-1", "Aria"), List.of("pc-1")).views().get("pc-1"));
+    }
+
+    @Test
+    public void oversizedMapsAreUnavailable() {
+        GameMap map = new GameMap("big", "Big", CompanionWorld.MAX_CELLS_PER_SIDE + 1, 1);
+        assertEquals(new Unavailable("map_too_large"), CompanionWorlds.build(map, "s", temp.getRoot().toPath(),
+            Map.of("pc-1", "Aria"), List.of("pc-1")).views().get("pc-1"));
+    }
+
+    private static PlayerToken player(String id, String name, String instance) {
+        PlayerCharacter pc = new PlayerCharacter();
+        pc.setId(id);
+        pc.setName(name);
+        PlayerToken token = new PlayerToken(pc);
+        token.setInstanceId(instance);
+        return token;
+    }
+
+    // ── Stream bounds ───────────────────────────────────────────────────────
+
+    @Test
+    public void worstCaseSnapshotFitsTheEventLimit() {
+        int side = CompanionWorld.MAX_CELLS_PER_SIDE;
+        List<Cell> cells = new ArrayList<>();
+        for (int y = 0; y < side; y++) for (int x = 0; x < side; x++)
+            cells.add(new Cell(x, y, "DIFFICULT", false, "A".repeat(16)));
+        List<Token> tokens = new ArrayList<>();
+        String label = "\u0001".repeat(64);
+        for (int i = 0; i < CompanionWorld.MAX_VISIBLE_TOKENS; i++)
+            tokens.add(new Token("a:" + i, label, side - 1, side - 1, "monster", false));
+        StreamProjector projector = new StreamProjector(JSON);
+        var events = projector.next(new Frame("m.s", "\u0001".repeat(100), side, side, cells, tokens));
+        assertEquals("snapshot", events.get(0).name());
+        assertTrue(events.get(0).data().toString().getBytes(StandardCharsets.UTF_8).length < CompanionServer.MAX_EVENT_BYTES);
+
+        tokens.add(new Token("a:extra", "x", 0, 0, "item", false));
+        var status = projector.next(new Frame("m.s", "M", side, side, cells, tokens));
+        assertEquals("status", status.get(0).name());
+        assertEquals("too_many_tokens", status.get(0).data().path("reason").asText());
+    }
+
+    @Test
+    public void largeChangesAndMapSwitchesSendSnapshots() {
+        StreamProjector projector = new StreamProjector(JSON);
+        var first = projector.next(new Frame("m.a", "M", 128, 128, List.of(), List.of())).get(0);
+        assertEquals(1, first.data().path("seq").asLong());
+        List<Cell> many = new ArrayList<>();
+        for (int i = 0; i < StreamProjector.MAX_DELTA_ENTRIES + 1; i++) many.add(new Cell(i % 128, i / 128, "NORMAL", false, null));
+        var big = projector.next(new Frame("m.a", "M", 128, 128, many, List.of())).get(0);
+        assertEquals("snapshot", big.name());
+        assertEquals(first.data().path("streamId"), big.data().path("streamId"));
+        assertEquals(2, big.data().path("seq").asLong());
+        assertTrue(projector.next(new Frame("m.a", "M", 128, 128, many, List.of())).isEmpty());
+        var switched = projector.next(new Frame("m.b", "M", 128, 128, many, List.of())).get(0);
+        assertEquals("snapshot", switched.name());
+        assertNotEquals(first.data().path("streamId"), switched.data().path("streamId"));
+        assertEquals(1, switched.data().path("seq").asLong());
+    }
+
+    // ── Assignments ─────────────────────────────────────────────────────────
+
+    @Test
+    public void grantsAreBoundToTheMembershipEpochAndPersist() throws Exception {
+        Path file = temp.getRoot().toPath().resolve("a").resolve("assignments.json");
+        CharacterAssignments a = new CharacterAssignments(file);
+        a.grant("alice", 1, "pc-1", "gm");
+        a.grant("alice", 2, "pc-2", "gm");
+        assertFalse("an older epoch's grants are dropped", a.allows("alice", 1, "pc-1"));
+        assertTrue(a.allows("alice", 2, "pc-2"));
+        assertFalse(a.allows("alice", 3, "pc-2"));
+        assertTrue(new CharacterAssignments(file).allows("alice", 2, "pc-2"));
+        assertThrows(IllegalArgumentException.class, () -> a.grant("alice", 0, "pc-3", "gm"));
+        for (int i = 0; i < CharacterAssignments.MAX_PER_ACCOUNT - 1; i++) a.grant("alice", 2, "x" + i, "gm");
+        assertThrows(IllegalStateException.class, () -> a.grant("alice", 2, "overflow", "gm"));
+        Files.writeString(file, "{ damaged");
+        assertTrue(new CharacterAssignments(file).all().isEmpty());
+    }
+
+    // ── Hosting gate and helpers ────────────────────────────────────────────
+
+    @Test
+    public void onlyAnAdminGmMayHostUntilThePolicyIsRelaxed() {
+        MemoryStore store = new MemoryStore();
+        CompanionFixtures.member(store, "c", "gm", "u1", "DM", 1);
+        CompanionFixtures.member(store, "c", "admin", "u2", "DM", 1);
+        CompanionFixtures.member(store, "c", "player", "u3", "PLAYER", 1);
+        store.put("hostingAdmins/admin", true);
+        store.put("hostingAdmins/player", true);
+        CompanionHosting.requireMayHost(store, "c", "admin");
+        assertThrows(CompanionHosting.NotAllowedException.class, () -> CompanionHosting.requireMayHost(store, "c", "gm"));
+        assertThrows(CompanionHosting.NotAllowedException.class, () -> CompanionHosting.requireMayHost(store, "c", "player"));
+        assertThrows(CompanionHosting.NotAllowedException.class, () -> CompanionHosting.requireMayHost(store, "c", "outsider"));
+        store.put("hostingPolicy/anyGm", true);
+        CompanionHosting.requireMayHost(store, "c", "gm");
+        assertThrows(CompanionHosting.NotAllowedException.class, () -> CompanionHosting.requireMayHost(store, "c", "player"));
+        assertEquals("https://abc.trycloudflare.com", CompanionHosting.publish(store, "c", "gm", "https://ABC.trycloudflare.com/"));
+        assertEquals("gm", store.get("campaigns/c/companionHost/hostKey").asText());
+        CompanionHosting.withdraw(store, "c");
+        assertNull(store.get("campaigns/c/companionHost"));
+    }
+
+    @Test
+    public void addressesAndTunnelOutputAreValidated() {
+        assertEquals("https://maps.example.com", CompanionHosting.normalizeOrigin(" https://Maps.Example.com/ "));
+        for (String bad : List.of("http://maps.example.com", "https://maps.example.com/path", "https://maps.example.com:8443",
+                "https://user@maps.example.com", "javascript:alert(1)", "https://", ""))
+            assertThrows(bad, IllegalArgumentException.class, () -> CompanionHosting.normalizeOrigin(bad));
+        assertEquals("https://quiet-river-12.trycloudflare.com", CloudflaredTunnel.quickUrl(
+            "2026-01-01T00:00:00Z INF |  https://quiet-river-12.trycloudflare.com  |").orElseThrow());
+        assertTrue(CloudflaredTunnel.quickUrl("INF Requesting new quick Tunnel on trycloudflare.com...").isEmpty());
+        assertEquals("almerion-test", CompanionHost.projectIdOf("https://almerion-test-default-rtdb.firebaseio.com"));
+        assertEquals("cGMtMQ", CompanionWorld.publicId("pc-1").orElseThrow());
+        assertEquals("pc-1", CompanionWorld.characterId("cGMtMQ").orElseThrow());
+        assertTrue(CompanionWorld.characterId("cGMtMQ=").isEmpty());
+    }
+
+    @Test
+    public void tilesRenderOnlyTheirOwnSquare() throws Exception {
+        Path root = temp.newFolder("campaign").toPath();
+        var art = new CompanionWorld.Art(root, "m.s", List.of(
+            new CompanionWorld.Layer(null, "#ff0000", 0, 0, 1, 1, 0, 1.0),
+            new CompanionWorld.Layer("../outside.png", null, 0, 0, 4, 4, 1, 1.0)));
+        assertNotNull(TileRenderer.artVersion(art, 0, 0));
+        assertNotEquals(TileRenderer.artVersion(art, 0, 0), TileRenderer.artVersion(art, 1, 1));
+        assertNull(TileRenderer.artVersion(art, 9, 9));
+        var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(new TileRenderer().render(art, 0, 0)));
+        assertEquals(StreamProjector.CELL_SIZE, image.getWidth());
+        assertEquals(0xffff0000, image.getRGB(24, 24));
+        assertNull(TileRenderer.inside(root, "../outside.png"));
+    }
+}

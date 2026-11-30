@@ -16,11 +16,12 @@ import javafx.stage.Window;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
- * Player-facing copy of the battle map for a projector or second monitor: only the map and
- * tokens, scaled to fill the screen, with no DM panels, health bars or selection. Range previews
- * are mirrored only for player characters' abilities.
+ * Unfiltered copy of the battle map for a local projector or second monitor.
+ * Movement and ability range previews are mirrored only for player characters.
  */
 public class ProjectorWindow {
 
@@ -30,9 +31,24 @@ public class ProjectorWindow {
     private final StackPane root = new StackPane(canvas);
     private Stage stage;
     private GameMap map;
+    private final Supplier<com.dnd.security.FirebaseSessionSync> online;
+    private final Consumer<String> reportError;
+    private final java.util.concurrent.ThreadPoolExecutor publisher = new java.util.concurrent.ThreadPoolExecutor(
+        0, 1, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+            Thread t = new Thread(r, "projector-publisher");
+            t.setDaemon(true);
+            return t;
+        });
 
     public ProjectorWindow(Path campaignRoot) {
+        this(campaignRoot, () -> null, message -> {});
+    }
+
+    public ProjectorWindow(Path campaignRoot, Supplier<com.dnd.security.FirebaseSessionSync> online,
+                           Consumer<String> reportError) {
         this.renderer = new MapRenderer(campaignRoot);
+        this.online = online;
+        this.reportError = reportError;
         decorations.showHealthBars = false;
         root.setStyle("-fx-background-color: black;");
     }
@@ -48,12 +64,13 @@ public class ProjectorWindow {
             return;
         }
         stage = new Stage();
-        stage.setTitle("Battle Map - Players");
+        stage.setTitle("Battle Map - Full Map (No Fog of War)");
         Scene scene = new Scene(root, 1280, 720);
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) close();
         });
         stage.setScene(scene);
+        stage.setOnHidden(e -> stopSharing());
 
         Screen target = otherScreen(owner);
         if (target != null) {
@@ -68,6 +85,7 @@ public class ProjectorWindow {
         root.heightProperty().addListener((o, a, b) -> redraw());
         stage.show();
         redraw();
+        clearSharedFrame();
     }
 
     public void close() {
@@ -75,21 +93,14 @@ public class ProjectorWindow {
     }
 
     /** Mirrors the DM's map; call after every change on the DM screen. */
-    public void update(GameMap map, MapObject currentTurn) {
+    public void update(GameMap map, MapRenderer.Decorations gmView) {
         this.map = map;
-        decorations.currentTurn = currentTurn;
-        if (isShowing()) redraw();
-    }
-
-    /**
-     * Shows the range of an ability the DM selected, but only for player characters: players
-     * should see how far their own spells reach, never what a monster could hit.
-     */
-    public void showRange(MapObject origin, double rangeCells, double radiusCells) {
-        boolean visible = isPlayerRange(origin, rangeCells);
-        decorations.rangeOrigin = visible ? origin : null;
-        decorations.rangeCells = visible ? rangeCells : 0;
-        decorations.rangeRadiusCells = visible ? radiusCells : 0;
+        decorations.currentTurn = gmView.currentTurn;
+        decorations.reachable = gmView.selected instanceof PlayerToken ? gmView.reachable : null;
+        boolean visible = isPlayerRange(gmView.rangeOrigin, gmView.rangeCells);
+        decorations.rangeOrigin = visible ? gmView.rangeOrigin : null;
+        decorations.rangeCells = visible ? gmView.rangeCells : 0;
+        decorations.rangeRadiusCells = visible ? gmView.rangeRadiusCells : 0;
         if (isShowing()) redraw();
     }
 
@@ -105,6 +116,21 @@ public class ProjectorWindow {
         canvas.setWidth(map.getWidth() * renderer.getCellSize());
         canvas.setHeight(map.getHeight() * renderer.getCellSize());
         renderer.render(canvas, map, decorations);
+    }
+
+    private void stopSharing() {
+        clearSharedFrame();
+    }
+
+    private void clearSharedFrame() {
+        var sync = online.get();
+        if (sync != null && sync.isHost()) publisher.execute(() -> {
+            try {
+                sync.clearProjector();
+            } catch (RuntimeException error) {
+                javafx.application.Platform.runLater(() -> reportError.accept("Could not clear projector: " + error.getMessage()));
+            }
+        });
     }
 
     /** Largest cell size that fits the whole map into the given area. */

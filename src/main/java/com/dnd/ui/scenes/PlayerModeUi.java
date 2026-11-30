@@ -39,8 +39,10 @@ public final class PlayerModeUi {
             return;
         }
         if (!ready(owner)) return;
-        session.enterPlayerMode();
-        session.getRouter().goTo(SceneType.PLAYER_ONLINE_SESSION);
+        session.getRouter().leaveCampaign(() -> {
+            session.enterPlayerMode();
+            session.getRouter().goTo(SceneType.PLAYER_ONLINE_SESSION);
+        });
     }
 
     static void enterGm(BaseScene owner) {
@@ -61,7 +63,7 @@ public final class PlayerModeUi {
         return false;
     }
 
-    static boolean closeSecondaryWindows(Stage primary) {
+    public static boolean closeSecondaryWindows(Stage primary) {
         var windows = new ArrayList<>(Window.getWindows());
         Collections.reverse(windows);
         for (Window window : windows) {
@@ -73,7 +75,20 @@ public final class PlayerModeUi {
                 stage.close();
             } else window.hide();
         }
+
         return Window.getWindows().stream().noneMatch(window -> window != primary && window.isShowing());
+    }
+
+    public static boolean closeBattleWindows() {
+        for (Window window : new ArrayList<>(Window.getWindows())) {
+            if (!(window instanceof Stage stage) || !stage.isShowing()
+                    || !stage.getProperties().containsKey("almerion.map")) continue;
+            WindowEvent request = new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST);
+            Event.fireEvent(stage, request);
+            if (stage.isShowing() && request.isConsumed()) return false;
+            stage.close();
+        }
+        return true;
     }
 
     public static HBox banner(BaseScene owner) {

@@ -1,5 +1,7 @@
 package com.dnd.music;
 
+import com.dnd.data.CampaignFileLimit;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,13 +25,8 @@ public final class AudioFiles {
 
     public static final String MUSIC_DIR = "music";
     public static final String CACHE_DIR = "music/cache";
-    /** Largest download accepted - a long soundtrack is ~100 MB as MP3. */
-    static final long MAX_BYTES = 300L * 1024 * 1024;
-
     public static final String DOWNLOAD_FAILED_MESSAGE = "The audio file couldn't be downloaded."
         + " Check the internet connection and the link, then try again.";
-    public static final String TOO_LARGE_MESSAGE = "That audio file is too large (over 300 MB).";
-
     /** Receives download progress; {@code total} is -1 when the server doesn't say. */
     public interface Progress {
         void update(long done, long total);
@@ -60,6 +57,7 @@ public final class AudioFiles {
      */
     public static String importFile(Path campaignRoot, Path source) throws IOException {
         if (!AudioSource.isSupportedFile(source)) throw new AudioException(AudioSource.UNSUPPORTED_FILE_MESSAGE);
+        CampaignFileLimit.check(source);
         Path dir = campaignRoot.resolve(MUSIC_DIR);
         Files.createDirectories(dir);
         Path absSource = source.toAbsolutePath().normalize();
@@ -77,7 +75,7 @@ public final class AudioFiles {
             }
             target = dir.resolve(stem + " (" + i + ")" + ext);
         }
-        Files.copy(source, target);
+        CampaignFileLimit.copy(source, target);
         return MUSIC_DIR + "/" + target.getFileName();
     }
 
@@ -138,7 +136,7 @@ public final class AudioFiles {
                 throw new AudioException(AudioSource.PAGE_LINK_MESSAGE);
             }
             long total = response.headers().firstValueAsLong("Content-Length").orElse(-1);
-            if (total > MAX_BYTES) throw new AudioException(TOO_LARGE_MESSAGE);
+            CampaignFileLimit.check(total, "Audio download");
 
             byte[] head = in.readNBytes(16);
             String format = AudioSource.sniff(head);
@@ -152,9 +150,9 @@ public final class AudioFiles {
                 byte[] buffer = new byte[64 * 1024];
                 long lastReport = 0;
                 for (int n; (n = in.read(buffer)) > 0; ) {
-                    out.write(buffer, 0, n);
                     done += n;
-                    if (done > MAX_BYTES) throw new AudioException(TOO_LARGE_MESSAGE);
+                    CampaignFileLimit.check(done, "Audio download");
+                    out.write(buffer, 0, n);
                     if (progress != null && done - lastReport >= 256 * 1024) {
                         lastReport = done;
                         progress.update(done, total);
@@ -167,7 +165,7 @@ public final class AudioFiles {
             Path target = dir.resolve(key + "." + format);
             Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
             return target;
-        } catch (AudioException e) {
+        } catch (AudioException | CampaignFileLimit.TooLargeException e) {
             Files.deleteIfExists(part);
             throw e;
         } catch (IOException e) {

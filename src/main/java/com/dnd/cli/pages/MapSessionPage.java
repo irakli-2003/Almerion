@@ -5,6 +5,8 @@ import com.dnd.cli.core.CommandSpec;
 import com.dnd.cli.core.ConsoleIO;
 import com.dnd.cli.core.Page;
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.MapRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.dnd.model.character.PlayerCharacter;
 import com.dnd.model.creature.Beast;
 import com.dnd.model.creature.Monster;
@@ -38,9 +40,12 @@ public class MapSessionPage implements Page {
     private final GameMap map;
     private final CampaignRepositories repos;
     private final Page parent;
+    private JsonNode revision;
+    private boolean unsaved;
 
-    public MapSessionPage(GameMap map, CampaignRepositories repos, Page parent) {
-        this.map = map;
+    public MapSessionPage(MapRepository.LoadedMap loaded, CampaignRepositories repos, Page parent) {
+        this.map = loaded.map();
+        this.revision = loaded.revision();
         this.repos = repos;
         this.parent = parent;
     }
@@ -58,8 +63,11 @@ public class MapSessionPage implements Page {
         sb.append(MapRenderer.renderFull(map));
         sb.append("\n");
         sb.append("Symbols: P=Player  N=NPC  M=Monster  B=Beast  i=Item  #=Wall  .=Open  *=Effect");
+        if (unsaved) sb.append("\nUNSAVED draft: use recover to preserve it, or explicitly discard when leaving.");
         return sb.toString();
     }
+
+    @Override public boolean hasUnsavedChanges() { return unsaved; }
 
     @Override
     public Page getParent() {
@@ -75,7 +83,8 @@ public class MapSessionPage implements Page {
             new CommandSpec("pickup",  "Actor picks up an item from their cell", this::handlePickup),
             new CommandSpec("drop",    "Actor drops a carried item",             this::handleDrop),
             new CommandSpec("tokens",  "List all tokens currently on the map",   this::handleListTokens),
-            new CommandSpec("save",    "Save map to campaign file",              this::handleSave)
+            new CommandSpec("save",    "Save map to campaign file",              this::handleSave),
+            new CommandSpec("recover", "Save a separate recovery copy",          this::handleSaveCopy)
         );
     }
 
@@ -172,8 +181,7 @@ public class MapSessionPage implements Page {
 
         try {
             actor.pickUp(map, cellItems.get(iIdx));
-            autoSave(console);
-            console.println(actor + " picked up " + cellItems.get(iIdx).getItem() + ".");
+            if (save(console)) console.println(actor + " picked up " + cellItems.get(iIdx).getItem() + ".");
         } catch (Exception e) {
             console.println("Cannot pick up: " + e.getMessage());
         }
@@ -211,8 +219,7 @@ public class MapSessionPage implements Page {
         try {
             MapItemToken token = inv.get(iIdx);
             actor.drop(map, token);
-            autoSave(console);
-            console.println(actor + " dropped " + token.getItem() + ".");
+            if (save(console)) console.println(actor + " dropped " + token.getItem() + ".");
         } catch (Exception e) {
             console.println("Cannot drop: " + e.getMessage());
         }
@@ -243,6 +250,20 @@ public class MapSessionPage implements Page {
 
     private Page handleSave(CliSession session) {
         save(session.getConsole());
+        return this;
+    }
+
+    private Page handleSaveCopy(CliSession session) {
+        ConsoleIO console = session.getConsole();
+        console.print("Name for recovery copy: ");
+        String name = console.readLine().trim();
+        try {
+            repos.maps().saveCopy(map, name);
+            unsaved = false;
+            console.println("Recovery copy saved; the original map was not changed.");
+        } catch (RuntimeException e) {
+            console.println("Failed to save recovery copy: " + e.getMessage());
+        }
         return this;
     }
 
@@ -421,16 +442,16 @@ public class MapSessionPage implements Page {
         save(console);
     }
 
-    private void save(ConsoleIO console) {
+    private boolean save(ConsoleIO console) {
         try {
-            if (repos.maps().getById(map.getId()) == null) {
-                repos.maps().add(map);
-            } else {
-                repos.maps().update(map);
-            }
+            revision = repos.maps().saveIfUnchanged(map, revision, false);
+            unsaved = false;
             console.println("Map saved.");
-        } catch (Exception e) {
+            return true;
+        } catch (RuntimeException e) {
+            unsaved = true;
             console.println("Failed to save map: " + e.getMessage());
+            return false;
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.dnd.model.world.map;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.Objects;
 
 /**
@@ -15,6 +17,8 @@ public class Position {
 
     private int x;
     private int y;
+    @JsonIgnore
+    private transient volatile GameMap.VisibilityGuard visibilityGuard;
 
     public Position() {
     }
@@ -29,6 +33,7 @@ public class Position {
     }
 
     public void setX(int x) {
+        requireVisibilityMutation();
         if (x < MIN_COORDINATE || x > MAX_COORDINATE) {
             throw new IllegalArgumentException("Position X must be between " + MIN_COORDINATE + " and " + MAX_COORDINATE + " but was " + x);
         }
@@ -40,10 +45,26 @@ public class Position {
     }
 
     public void setY(int y) {
+        requireVisibilityMutation();
         if (y < MIN_COORDINATE || y > MAX_COORDINATE) {
             throw new IllegalArgumentException("Position Y must be between " + MIN_COORDINATE + " and " + MAX_COORDINATE + " but was " + y);
         }
         this.y = y;
+    }
+
+    synchronized void attachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard != null && visibilityGuard != guard && visibilityGuard.active())
+            throw new IllegalStateException("A position already belongs to another live map draft.");
+        visibilityGuard = guard;
+    }
+
+    synchronized void detachVisibilityGuard(GameMap.VisibilityGuard guard) {
+        if (visibilityGuard == guard) visibilityGuard = null;
+    }
+
+    private void requireVisibilityMutation() {
+        GameMap.VisibilityGuard guard = visibilityGuard;
+        if (guard != null) guard.requireMutation();
     }
 
     @Override

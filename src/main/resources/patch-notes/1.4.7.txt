@@ -1,0 +1,14 @@
+Live maps on the web (pilot)
+- Hosting GMs can share a live, read-only map with players in their web browser. Open DM menu > Live maps on the web, start hosting, and copy the link.
+- Players sign in on the Almerion website and see only the characters assigned to them. Each player sees only what their character can see.
+- You choose which characters each player can view. Revoking access or removing a player ends their view right away.
+- Hosting is off by default and stops when you close the app or switch campaigns. During the pilot, only approved hosting GMs can start it.
+
+Character sight
+- In the map editor, GMs can mark cells as opaque or transparent with the Sight Classification tool, and set each character's sight range.
+- "Preview calculated sight" shows exactly what a chosen character can see.
+
+Map editing and safety
+- The map editor and the battle map now share one live draft, and conflicting saves are guarded so changes aren't lost.
+- Online projector sharing is turned off for now because it could reveal hidden parts of the map.
+- Campaign asset imports reject files that are too large for GitHub Sync.

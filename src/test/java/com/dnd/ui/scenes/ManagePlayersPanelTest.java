@@ -29,6 +29,37 @@ import static org.junit.Assert.*;
 
 public class ManagePlayersPanelTest {
 
+    @Test
+    public void gmCharacterNotesFitWhenTheDialogIsNarrowed() throws Exception {
+        var check = new java.util.concurrent.FutureTask<Void>(() -> {
+            var dialog = new javafx.scene.control.Dialog<Void>();
+            String draft = "A long note with words to wrap. ".repeat(20) + "unbroken".repeat(90);
+            var text = CharacterNotesUi.configureEditor(dialog, draft);
+            var pane = dialog.getDialogPane();
+            pane.getButtonTypes().add(javafx.scene.control.ButtonType.CANCEL);
+            dialog.show();
+            try {
+                assertTrue(dialog.isResizable());
+                pane.resize(560, 400);
+                pane.applyCss();
+                pane.layout();
+                double initialWidth = text.getWidth();
+                pane.resize(340, 400);
+                pane.layout();
+                assertTrue(text.getWidth() < initialWidth);
+                assertTrue(pane.sceneToLocal(text.localToScene(text.getBoundsInLocal())).getMaxX() <= pane.getWidth());
+                var scroll = (javafx.scene.control.ScrollPane) text.lookup(".scroll-pane");
+                assertTrue(scroll.getContent().getLayoutBounds().getWidth() <= scroll.getViewportBounds().getWidth() + 1);
+                assertEquals(draft, text.getText());
+            } finally {
+                dialog.close();
+            }
+            return null;
+        });
+        Platform.runLater(check);
+        check.get(20, TimeUnit.SECONDS);
+    }
+
     @BeforeClass
     public static void startToolkit() throws Exception {
         CountDownLatch ready = new CountDownLatch(1);
@@ -38,6 +69,8 @@ public class ManagePlayersPanelTest {
             ready.countDown();
         }
         assertTrue(ready.await(20, TimeUnit.SECONDS));
+        // Closing a dialog must not shut the toolkit down for the remaining tests.
+        Platform.setImplicitExit(false);
     }
 
     private interface Work { void run() throws Exception; }
@@ -183,6 +216,134 @@ public class ManagePlayersPanelTest {
             assertEquals(List.of("Goblin", "Goblin 2"), panel.creatures().stream().map(TrackedCreature::getName).toList());
             assertNotNull("picker stays open", find(panel.node(), n -> n == search));
             card(panel, "Goblin 2");
+        });
+    }
+
+    @Test public void selectedPlayerShowsStatsAndFullSpellDescriptions() throws Exception {
+        Path root = Files.createTempDirectory("dnd-manage-sheet");
+        var repos = new CampaignRepositories(root);
+        var pc = new PlayerCharacter();
+        pc.setId("hero"); pc.setName("Hero");
+        var spell = new com.dnd.model.magic.Spell();
+        spell.setId("light"); spell.setName("Light"); spell.setDescription("A bright light shines for one hour.");
+        repos.spells().save(spell);
+        var learned = new PlayerCharacter.PlayerSpell(); learned.setSpellId("light");
+        var aid = new com.dnd.model.magic.Spell();
+        aid.setId("z-aid"); aid.setName("Aid");
+        repos.spells().save(aid);
+        var learnedAid = new PlayerCharacter.PlayerSpell(); learnedAid.setSpellId("z-aid");
+        pc.setSpells(new ArrayList<>(List.of(learned, learnedAid)));
+        repos.players().save(pc);
+        onFx(() -> {
+            var panel = new ManagePlayersPanel(new CharacterCreationWizard(null, repos), repos, root.resolve("Session.md"), s -> { });
+            panel.showPlayer(pc);
+            var full = (javafx.scene.control.TitledPane) find(panel.node(), n -> n instanceof javafx.scene.control.TitledPane p
+                && "Full character sheet".equals(p.getText()));
+            assertNotNull(full);
+            assertNotNull(find(full.getContent(), n -> n instanceof Label l && "Abilities".equals(l.getText())));
+            var details = (javafx.scene.control.TitledPane) find(full.getContent(), n -> n instanceof javafx.scene.control.TitledPane p
+                && p.getText().startsWith("Light"));
+            assertNotNull(details);
+            assertTrue(((javafx.scene.control.TextArea) details.getContent()).getText().contains("one hour"));
+            assertNotNull(details.getTooltip());
+            assertTrue(((javafx.scene.control.TitledPane) ((javafx.scene.layout.VBox) details.getParent())
+                .getChildren().getFirst()).getText().startsWith("Aid"));
+            assertNotNull(find(panel.node(), n -> n instanceof Button b && "Award XP".equals(b.getText())));
+        });
+    }
+
+    @Test public void hpButtonsUseTheFreshCharacterAfterAnUpgradeWasApproved() throws Exception {
+        Path root = Files.createTempDirectory("dnd-manage-upgraded");
+        var repos = new CampaignRepositories(root);
+        var cls = new com.dnd.model.character.CharacterClass(); cls.setId("fighter");
+        repos.classes().save(cls);
+        var pc = new PlayerCharacter("hero", "Hero", "fighter", "human", 5,
+            new com.dnd.model.character.stats.CoreStats(10, 10, 10, 10, 10, 10), new ArrayList<>(), new ArrayList<>());
+        pc.setMaxHitPoints(40); pc.setCurrentHitPoints(10); pc.setXp(100); repos.players().save(pc);
+        onFx(() -> {
+            var panel = new ManagePlayersPanel(new CharacterCreationWizard(null, repos), repos, root.resolve("Session.md"), s -> { });
+            panel.showList();
+            var service = com.dnd.model.character.UpgradeRequests.at(root);
+            var options = service.options("hero", null);
+            String node = options.choices().stream().filter(c -> c.blocked().isBlank()).findFirst().orElseThrow().id();
+            String proposal = com.dnd.data.JsonMappers.create().writeValueAsString(
+                new com.dnd.model.character.UpgradeRequests.Proposal(options.revision(), java.util.Map.of("strength", 2), node, java.util.Map.of()));
+            String id = java.util.UUID.randomUUID().toString();
+            service.execute("pc:hero", new com.dnd.chat.SessionChat.Command(id, "upgrade-submit", null, List.of(), "", proposal));
+            service.execute("gm", new com.dnd.chat.SessionChat.Command(java.util.UUID.randomUUID().toString(),
+                "upgrade-accept", id, List.of(), "", proposal));
+            int hp = repos.players().getById("hero").getCurrentHitPoints();
+            button(card(panel, "Hero"), "−").fire();
+            assertEquals(6, repos.players().getById("hero").getLevel());
+            assertEquals(hp - 5, repos.players().getById("hero").getCurrentHitPoints());
+        });
+    }
+
+    @Test
+    public void openPlayerSheetDoesNotUndoARestOrDamageTakenOnTheBattleMap() throws Exception {
+        Path root = Files.createTempDirectory("dnd-manage-rest");
+        CampaignRepositories repos = new CampaignRepositories(root);
+        PlayerCharacter aria = new PlayerCharacter();
+        aria.setId("aria");
+        aria.setName("Aria");
+        aria.setMaxHitPoints(20);
+        aria.setCurrentHitPoints(5);
+        aria.getFeatureUses().put("second-wind", 1);
+        aria.getFeatureUses().put("feat-long:rage", 1);
+        repos.players().save(aria);
+        repos.items().save(ManagePlayersPanel.newItem("rope", "Rope", "gear", "50 ft"));
+        Path session = root.resolve("Session 1.md");
+        Files.writeString(session, "text");
+
+        onFx(() -> {
+            ManagePlayersPanel panel = new ManagePlayersPanel(new CharacterCreationWizard(null, repos), repos, session, s -> { });
+            panel.showPlayer(repos.players().getById("aria"));
+
+            // The battle map long-rests Aria while her sheet is open here.
+            PlayerCharacter onMap = repos.players().getById("aria");
+            com.dnd.model.character.Progression.longRest(onMap, repos.items()::getById);
+            repos.players().save(onMap);
+
+            button(panel.node(), "+ Add Item").fire();
+            TextField itemSearch = (TextField) find(panel.node(), n -> n instanceof TextField t && t.getPromptText() != null && t.getPromptText().startsWith("Search items"));
+            itemSearch.setText("rop");
+            itemSearch.getOnAction().handle(null);
+            PlayerCharacter stored = repos.players().getById("aria");
+            assertEquals(List.of("rope"), stored.getItems().stream().map(i -> i.getItemId()).toList());
+            assertEquals("giving an item keeps the rest's HP", 20, stored.getCurrentHitPoints());
+            assertTrue(stored.getFeatureUses().isEmpty());
+
+            // Then the map deals damage and spends a use; the panel catches up on focus.
+            onMap = repos.players().getById("aria");
+            onMap.setCurrentHitPoints(8);
+            onMap.getFeatureUses().put("second-wind", 1);
+            onMap.getFeatureUses().put("feat-long:rage", 1);
+            repos.players().save(onMap);
+            panel.refreshFromStore();
+            assertNotNull("the open sheet shows the map's HP", find(panel.node(),
+                n -> n instanceof javafx.scene.control.Spinner<?> s && Integer.valueOf(8).equals(s.getValue())));
+
+            // A short rest from the panel heals from the stored HP and recharges short-rest uses only.
+            onMap = repos.players().getById("aria");
+            onMap.setCurrentHitPoints(10);
+            repos.players().save(onMap);
+            Platform.runLater(() -> {
+                var pane = new ArrayList<>(javafx.stage.Window.getWindows()).stream()
+                    .filter(w -> w.getScene() != null && w.getScene().getRoot() instanceof javafx.scene.control.DialogPane)
+                    .map(w -> (javafx.scene.control.DialogPane) w.getScene().getRoot()).findFirst().orElseThrow();
+                ((TextField) pane.lookup(".text-field")).setText("3");
+                ((Button) pane.lookupButton(javafx.scene.control.ButtonType.OK)).fire();
+            });
+            button(panel.node(), "Short Rest").fire();
+            stored = repos.players().getById("aria");
+            assertEquals(13, stored.getCurrentHitPoints());
+            assertEquals(java.util.Map.of("feat-long:rage", 1), stored.getFeatureUses());
+            assertEquals(List.of("rope"), stored.getItems().stream().map(i -> i.getItemId()).toList());
+
+            button(panel.node(), "Long Rest").fire();
+            stored = repos.players().getById("aria");
+            assertEquals(20, stored.getCurrentHitPoints());
+            assertTrue(stored.getFeatureUses().isEmpty());
         });
     }
 

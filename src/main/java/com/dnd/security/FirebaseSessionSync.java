@@ -42,14 +42,20 @@ public final class FirebaseSessionSync {
 
     /** Latest decrypted snapshot received from the SSE stream. {@code null} until first event. */
     private final AtomicReference<String> latestSnapshot = new AtomicReference<>(null);
+    private volatile String appliedSnapshot;
     /** Background SSE listener thread; {@code null} when not listening. */
     private volatile Thread listenerThread;
+    private boolean ended;
+    private final AtomicReference<LiveRosterPublisher> rosterPublisher = new AtomicReference<>();
+    private String lastPublishedSnapshot;
+    public static final String PROJECTOR_DISABLED =
+        "Online map sharing is unavailable until individual fog of war is ready.";
 
     public FirebaseSessionSync(String databaseUrl, String sessionId, String passphrase) {
         this(databaseUrl, sessionId, passphrase, null, null, null);
     }
 
-    private FirebaseSessionSync(String databaseUrl, String sessionId, String passphrase,
+    FirebaseSessionSync(String databaseUrl, String sessionId, String passphrase,
                                com.dnd.cloud.CloudStore writer, String hostUid, String campaignId) {
         URI uri = URI.create(databaseUrl);
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
@@ -84,9 +90,13 @@ public final class FirebaseSessionSync {
     }
 
     public void startChat(java.nio.file.Path campaign) {
+        startChat(campaign, null);
+    }
+
+    public void startChat(java.nio.file.Path campaign, String hostName) {
         requireHost();
         if (chatRelay != null) return;
-        var acquired = com.dnd.chat.SessionChat.acquire(campaign);
+        var acquired = com.dnd.chat.SessionChat.acquire(campaign, hostName);
         com.dnd.chat.SessionChatRelay relay = null;
         com.dnd.chat.SessionChatRelay guestRelay = null;
         try {
@@ -198,15 +208,39 @@ public final class FirebaseSessionSync {
      * @param plainJson raw (unencrypted) JSON to persist
      * @throws SyncException on network or HTTP errors
      */
-    public void push(String plainJson) {
+    public synchronized void pushCampaign(java.nio.file.Path root, String name) {
+        if (!ended) push(com.dnd.data.SessionSnapshot.capture(root, name));
+    }
+
+    public synchronized void startLiveRoster(java.nio.file.Path root, String name) {
         requireHost();
+        if (!ended && rosterPublisher.get() == null) {
+            rosterPublisher.set(new LiveRosterPublisher(root, () -> pushLiveRoster(root, name)));
+        }
+    }
+
+    private synchronized void pushLiveRoster(java.nio.file.Path root, String name) {
+        if (ended || rosterPublisher.get() == null || Thread.currentThread().isInterrupted()) return;
+        String snapshot = com.dnd.data.SessionSnapshot.capture(root, name);
+        if (!snapshot.equals(lastPublishedSnapshot) && !Thread.currentThread().isInterrupted()) push(snapshot);
+    }
+
+    public void stopLiveRoster() {
+        LiveRosterPublisher previous = rosterPublisher.getAndSet(null);
+        if (previous != null) previous.close();
+    }
+
+    public synchronized void push(String plainJson) {
+        requireHost();
+        if (ended) throw new SyncException("The online session has ended.");
         String ciphertext = SessionCipher.encrypt(plainJson, passphrase);
         try {
-            writer.put(sessionId, java.util.Map.of("hostUid", hostUid, "campaignId", campaignId,
-                "expiresAt", System.currentTimeMillis() + 43_200_000L, "snapshot", ciphertext));
+            writer.update(java.util.Map.of(sessionId + "/hostUid", hostUid, sessionId + "/campaignId", campaignId,
+                sessionId + "/expiresAt", System.currentTimeMillis() + 43_200_000L, sessionId + "/snapshot", ciphertext));
         } catch (com.dnd.cloud.CloudStore.CloudException | IllegalStateException e) {
             throw new SyncException("Could not publish the session. Check your login, GM membership, and cloud rules.", e);
         }
+        lastPublishedSnapshot = plainJson;
         LOGGER.fine("Session pushed to Firebase [" + sessionId + "]");
     }
 
@@ -239,7 +273,9 @@ public final class FirebaseSessionSync {
         try {
             var node = com.dnd.data.JsonMappers.create().readTree(body);
             if (node == null || !node.isTextual()) throw new IOException("Not a snapshot");
-            return SessionCipher.decrypt(node.asText(), passphrase);
+            String plaintext = SessionCipher.decrypt(node.asText(), passphrase);
+            latestSnapshot.set(plaintext);
+            return plaintext;
         } catch (IOException e) {
             throw new SyncException("The online snapshot is malformed.", e);
         }
@@ -250,14 +286,17 @@ public final class FirebaseSessionSync {
      *
      * @throws SyncException on network or HTTP errors
      */
-    public void delete() {
+    public synchronized void delete() {
         requireHost();
+        ended = true;
         try {
             if (chatRelay != null) chatRelay.close();
             if (guestChatRelay != null) guestChatRelay.close();
             com.dnd.cloud.Cloud.account().scope("almerion-chat").delete(sessionId);
             closeChat();
             writer.delete(sessionId);
+            ended = true;
+            stopLiveRoster();
         } catch (com.dnd.cloud.CloudStore.CloudException | IllegalStateException e) {
             throw new SyncException("Could not end the online session. Check your connection and account permissions.", e);
         }
@@ -266,6 +305,22 @@ public final class FirebaseSessionSync {
 
     private void requireHost() {
         if (!isHost()) throw new SyncException("Player tokens cannot write or delete hosted sessions.");
+    }
+
+    /** Full-map projector frames are not safe to share with online players. */
+    public synchronized void publishProjector(byte[] png) {
+        requireHost();
+        throw new SyncException(PROJECTOR_DISABLED);
+    }
+
+    public synchronized void clearProjector() {
+        requireHost();
+        if (!ended) writer.delete(sessionId + "/projector");
+    }
+
+    /** Refuses legacy frames, which can expose unrevealed map content. */
+    public byte[] pullProjector() {
+        throw new SyncException(PROJECTOR_DISABLED);
     }
 
     // -------------------------------------------------------------------------
@@ -305,6 +360,7 @@ public final class FirebaseSessionSync {
                 } catch (Exception e) {
                     LOGGER.log(Level.FINE, "SSE connection lost, reconnecting in 5 s", e);
                 }
+                if (listenerThread == Thread.currentThread()) latestSnapshot.set(null);
                 // Back-off before reconnect — skip if interrupted
                 try {
                     Thread.sleep(5_000);
@@ -337,6 +393,10 @@ public final class FirebaseSessionSync {
     public String getLatestSnapshot() {
         return latestSnapshot.get();
     }
+
+    public String getAppliedSnapshot() { return appliedSnapshot; }
+
+    public void markSnapshotApplied(String snapshot) { appliedSnapshot = snapshot; }
 
     /** Node name this session lives under, used to name the player's local cache of it. */
     public String getSessionId() {
@@ -400,7 +460,12 @@ public final class FirebaseSessionSync {
     private void handlePutEvent(String eventData, Consumer<String> onUpdate) {
         try {
             var event = com.dnd.data.JsonMappers.create().readTree(eventData);
-            if (!"/".equals(event.path("path").asText()) || !event.path("data").isTextual()) return;
+            if (!"/".equals(event.path("path").asText())) return;
+            if (event.path("data").isNull()) {
+                latestSnapshot.set(null);
+                return;
+            }
+            if (!event.path("data").isTextual()) return;
             String ciphertext = event.path("data").asText();
 
             String plaintext = SessionCipher.decrypt(ciphertext, passphrase);

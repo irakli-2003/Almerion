@@ -1,5 +1,6 @@
 package com.dnd.ui.scenes;
 
+import com.dnd.data.CampaignFileLimit;
 import com.dnd.music.Attribution;
 import com.dnd.music.AudioFiles;
 import com.dnd.music.AudioSource;
@@ -430,6 +431,7 @@ public final class MusicPanel {
         downloadRow.setManaged(true);
         Thread t = new Thread(() -> {
             int failed = 0;
+            boolean oversized = false;
             int done = 0;
             for (MusicLibrary.Audio audio : pending) {
                 if (cancel.get()) break;
@@ -441,6 +443,7 @@ public final class MusicPanel {
                     });
                 } catch (IOException e) {
                     failed++;
+                    oversized |= e instanceof CampaignFileLimit.TooLargeException;
                 }
                 done++;
                 int count = done;
@@ -451,6 +454,7 @@ public final class MusicPanel {
             }
             boolean cancelled = cancel.get();
             int failures = failed;
+            boolean anyOversized = oversized;
             Platform.runLater(() -> {
                 downloadRow.setVisible(false);
                 downloadRow.setManaged(false);
@@ -460,6 +464,8 @@ public final class MusicPanel {
                 refreshSounds();
                 if (cancelled) {
                     message.setText("The download was stopped. Press \"Starter pack\" to download the rest.");
+                } else if (anyOversized) {
+                    message.setText("Some audio files couldn't be downloaded. " + CampaignFileLimit.MESSAGE);
                 } else if (failures > 0) {
                     message.setText("Some audio files couldn't be downloaded. Check the internet connection and"
                         + " press \"Starter pack\" to try again.");
@@ -623,22 +629,22 @@ public final class MusicPanel {
         message.setText("Copying the audio files into the campaign folder...");
         Thread t = new Thread(() -> {
             List<MusicLibrary.Track> added = new ArrayList<>();
-            boolean failed = false;
+            List<String> failures = new ArrayList<>();
             for (Path f : files) {
                 try {
                     String rel = AudioFiles.importFile(campaignRoot, f);
                     added.add(MusicLibrary.Track.ofFile(stem(f), rel));
                 } catch (IOException e) {
-                    failed = true;
+                    failures.add(e instanceof CampaignFileLimit.TooLargeException ? e.getMessage()
+                        : f.getFileName() + ": " + (e instanceof AudioFiles.AudioException
+                            ? e.getMessage() : "Couldn't copy this file."));
                 }
             }
-            boolean anyFailed = failed;
             Platform.runLater(() -> {
                 playlist.getTracks().addAll(added);
                 save();
                 refreshTracks();
-                message.setText(anyFailed ? "Some files couldn't be copied. Only MP3, WAV, AIFF and M4A files can be added."
-                    : "The audio files were added.");
+                message.setText(failures.isEmpty() ? "The audio files were added." : String.join("\n", failures));
             });
         }, "music-import");
         t.setDaemon(true);

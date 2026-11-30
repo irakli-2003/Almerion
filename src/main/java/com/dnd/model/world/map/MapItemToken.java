@@ -12,12 +12,11 @@ import com.dnd.model.item.Item;
  * on shrines, doors, or quest-locked objects to prevent actors from picking
  * them up.</p>
  */
-public class MapItemToken implements MapObject {
+public class MapItemToken extends GuardedMapObject {
 
     /** Discriminator for {@link MapObject} polymorphic (de)serialization. */
     private String kind = "item";
     private Item item;
-    private Position position;
 
     public MapItemToken() {
     }
@@ -28,7 +27,7 @@ public class MapItemToken implements MapObject {
 
     public MapItemToken(Item item, Position position) {
         this.item = item;
-        this.position = position;
+        setPosition(position);
     }
 
     // ── Pickable check ──────────────────────────────────────────────────────
@@ -49,6 +48,7 @@ public class MapItemToken implements MapObject {
     }
 
     public void setKind(String kind) {
+        requireVisibilityMutation();
         this.kind = kind;
     }
 
@@ -58,16 +58,6 @@ public class MapItemToken implements MapObject {
 
     public void setItem(Item item) {
         this.item = item;
-    }
-
-    @Override
-    public Position getPosition() {
-        return position;
-    }
-
-    @Override
-    public void setPosition(Position position) {
-        this.position = position;
     }
 
     // ── MapObject / Printable ───────────────────────────────────────────────
@@ -81,7 +71,7 @@ public class MapItemToken implements MapObject {
     public String toString() {
         return (item != null ? item.toString() : "item")
                + " [i]"
-               + (position != null ? " @ " + position : "");
+               + (getPosition() != null ? " @ " + getPosition() : "");
     }
 }
 

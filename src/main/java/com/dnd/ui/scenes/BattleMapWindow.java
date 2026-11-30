@@ -1,6 +1,9 @@
 package com.dnd.ui.scenes;
 
 import com.dnd.data.CampaignRepositories;
+import com.dnd.data.BattleTurns;
+import com.dnd.data.LiveMapDrafts;
+import com.dnd.model.character.PlayerCharacter;
 import com.dnd.model.combat.Ability;
 import com.dnd.model.combat.CastResolver;
 import com.dnd.model.combat.InitiativeTracker;
@@ -13,6 +16,7 @@ import com.dnd.ui.ImageStore;
 import com.dnd.ui.MapRenderer;
 import com.dnd.ui.UiSession;
 import com.dnd.ui.components.SessionTimer;
+import com.dnd.ui.i18n.UiTranslator;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
@@ -52,11 +56,26 @@ public class BattleMapWindow {
     private final UiSession uiSession;
     private final CampaignRepositories repos;
     private final GameMap map;
+    private final LiveMapDrafts.Draft draft;
 
     private final MapRenderer renderer;
     private final MapRenderer.Decorations decorations = new MapRenderer.Decorations();
     private ProjectorWindow projector;
     private final InitiativeTracker initiative = new InitiativeTracker();
+    private boolean battleOpen;
+    private boolean battleCounted;
+    private boolean draftReleased;
+    private Stage battleStage;
+    private boolean conflictReported;
+    private boolean initiativeActive;
+    private String turnId;
+    private GameMap.InitiativePosition lastPublishedPosition;
+    private BattleTurns.View lastTurnView;
+    private static final java.util.concurrent.Executor TURN_PUSHES = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "almerion-turn-updates");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private Canvas canvas;
     private StackPane panelHost;
@@ -79,6 +98,8 @@ public class BattleMapWindow {
     /** Where the token being dragged started, so its movement cost can be measured. */
     private int dragOriginX = -1;
     private int dragOriginY = -1;
+    private int dragLastX = -1;
+    private int dragLastY = -1;
 
     /** The spell or ability the DM has picked up and is about to aim, if any. */
     private CastResolver.Castable armedCast;
@@ -109,6 +130,8 @@ public class BattleMapWindow {
 
     /** Board snapshots at each turn start, for the rabbit's time rewind. */
     private final com.dnd.model.combat.TurnHistory history = new com.dnd.model.combat.TurnHistory();
+    private final java.util.Set<MapObject> knownTokens =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     /** Right-hand quick-placement palette, shown/hidden from the toolbar. */
     private Node tokenPalette;
     private BorderPane rootPane;
@@ -117,7 +140,8 @@ public class BattleMapWindow {
         this.owner = owner;
         this.uiSession = uiSession;
         this.repos = new CampaignRepositories(uiSession.campaignRoot());
-        this.map = repos.maps().getById(mapId);
+        this.draft = LiveMapDrafts.acquire(repos, mapId);
+        this.map = draft == null ? null : draft.map();
         this.renderer = new MapRenderer(uiSession.campaignRoot());
     }
 
@@ -195,6 +219,31 @@ public class BattleMapWindow {
     }
 
     public void show() {
+        if (draftReleased) throw new IllegalStateException("This battle window is closed.");
+        try {
+            showBattle();
+        } catch (RuntimeException | Error failure) {
+            if (battleStage != null && battleStage.isShowing()) battleStage.close();
+            else {
+                if (battleCounted) {
+                    com.dnd.sync.CampaignSyncService.shared().battle(false);
+                    battleCounted = false;
+                }
+                releaseDraft();
+            }
+            throw failure;
+        }
+    }
+
+    private void releaseDraft() {
+        if (draft != null && !draftReleased) {
+            draftReleased = true;
+            draft.unlisten(this);
+            draft.release();
+        }
+    }
+
+    private void showBattle() {
         if (map == null) {
             Alert alert = new Alert(Alert.AlertType.ERROR, "That map no longer exists in this campaign.");
             owner.styleDialog(alert);
@@ -207,29 +256,36 @@ public class BattleMapWindow {
                 existing.setIconified(false);
                 existing.toFront();
                 existing.requestFocus();
+                if (existing != battleStage) releaseDraft();
                 return;
             }
         }
-        map.ensureGridSize();
-        repos.maps().refreshPinNames(map);
+        var pinNames = repos.maps().names();
+        draft.mutateVisibility(() -> {
+            map.ensureGridSize();
+            repos.maps().refreshPinNames(map, pinNames);
+        });
         syncFromSheets();
         seedSpeeds();
+        knownTokens.addAll(allCreatures());
         rebuildInitiative();
+        initiative.restorePosition(map.getInitiativePosition());
+        initiativeActive = map.getInitiativePosition() != null;
         if (initiative.current() != null) history.record(map, initiative.current(), initiative.round());
 
         Stage stage = new Stage();
+        battleStage = stage;
         stage.getProperties().put("almerion.map", windowKey);
         stage.initModality(Modality.NONE);
         stage.setTitle("Battle: " + map.getName());
         stage.focusedProperty().addListener((obs, old, focused) -> {
-            if (!focused) return;
+            if (!focused || !draftCurrent()) return;
             try {
-                var current = repos.maps().getById(map.getId());
-                if (current != null) {
-                    map.setName(current.getName());
-                    stage.setTitle("Battle: " + map.getName());
-                }
-                repos.maps().refreshPinNames(map);
+                stage.setTitle("Battle: " + map.getName());
+                var names = repos.maps().names();
+                if (repos.maps().pinNamesNeedRefresh(map, names)
+                        && !mutateVisibility(() -> repos.maps().refreshPinNames(map, names))) return;
+                refreshChangedSheets();
                 render();
             } catch (RuntimeException e) {
                 status("Map names could not be refreshed: " + e.getMessage());
@@ -265,6 +321,24 @@ public class BattleMapWindow {
         render();
 
         Scene scene = owner.themedScene(root, 1200, 800);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !guardedByCellMutation(e) && !draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+        });
+        scene.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+            if (!BaseScene.isMapRecoveryEvent(e) && !draftCurrent()) e.consume();
+        });
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
                 if (wallPaintMode) {
@@ -295,17 +369,38 @@ public class BattleMapWindow {
         });
         stage.setScene(scene);
         stage.setMaximized(true);
-        // onHidden covers both the window's X and the toolbar "Close" (stage.close() skips
-        // close-request handlers).
+        draft.listen(this, this::sharedMapChanged);
+        draft.beforeSave(this, this::prepareSharedSave);
         com.dnd.sync.CampaignSyncService.shared().battle(true);
+        battleCounted = true;
+        stage.setOnCloseRequest(e -> {
+            try {
+                if (dirty || draft.dirty()) saveMap();
+            } catch (RuntimeException failure) {
+                e.consume();
+                owner.showMapConflict(draft, failure);
+            }
+        });
         stage.setOnHidden(e -> {
+            if (dirty || draft.dirty()) {
+                try {
+                    saveMap();
+                } catch (RuntimeException failure) {
+                    owner.showMapConflict(draft, failure);
+                }
+            }
+            battleOpen = false;
+            if (BattleTurns.clear(repos.campaignRoot(), this)) notifyTurnChange();
             com.dnd.sync.CampaignSyncService.shared().battle(false);
+            battleCounted = false;
             if (timer != null) timer.dispose();
             if (projector != null) projector.close();
-            if (dirty) saveMap();
+            releaseDraft();
             com.dnd.ui.music.MusicPlayer.get().endCombat(musicLibrary(), null);
         });
+        battleOpen = true;
         stage.show();
+        publishTurns();
         com.dnd.ui.music.MusicPlayer.get().playMapMusic(musicLibrary(), map.getMusicPlaylistId());
     }
 
@@ -319,7 +414,7 @@ public class BattleMapWindow {
         roundLabel = new Label();
         roundLabel.getStyleClass().add("section-label");
 
-        timer = new SessionTimer();
+        timer = new SessionTimer(repos.campaignRoot());
 
         wallButton = new Button("Walls: off");
         wallButton.getStyleClass().add("dnd-button");
@@ -333,6 +428,8 @@ public class BattleMapWindow {
             toolGroup("⚔ COMBAT",
             tool("Roll NPCs", "Roll initiative for every creature the GM runs, leaving player rolls alone", () -> {
                 int rolled = initiative.rollNonPlayers();
+                initiativeActive = true;
+                turnId = null;
                 refreshAll();
                 status(rolled == 0
                     ? "No non-player combatants to roll for."
@@ -342,7 +439,9 @@ public class BattleMapWindow {
             tool("Enter Initiative...", "Type the initiative each combatant rolled at the table",
                 this::openInitiativeEntryDialog),
             tool("Next Turn ▸", "Advance to the next living combatant", () -> {
+                pullChangedSheets();
                 MapObject next = initiative.next();
+                initiativeActive = true;
                 if (next != null) history.record(map, next, initiative.round());
                 dirty = true;
                 pushAllToSheets();
@@ -354,6 +453,14 @@ public class BattleMapWindow {
                     logLines("Now acting: " + TokenSupport.nameOf(next)
                         + (ticked.isEmpty() ? "" : "  ·  " + ticked.get(0)), ticked);
                 }
+            }),
+            tool("End initiative", "Clear the live turn display and end this initiative queue", () -> {
+                initiativeActive = false;
+                initiative.restore(null, 1);
+                for (MapObject token : allCreatures()) TokenSupport.combatOf(token).getEncounterCasts().clear();
+                dirty = true;
+                publishTurns();
+                refreshAll();
             }),
             roundLabel),
             toolGroup("♟ TOKENS",
@@ -369,18 +476,24 @@ public class BattleMapWindow {
             }),
             tool("Zoom -", "Shrink the grid", () -> zoom(-8)),
             tool("Zoom +", "Enlarge the grid", () -> zoom(8)),
-            tool("📽 Projector", "Show only the map (no GM panels or health bars) on the second screen,"
-                + " for a projector. Set Windows to Extend with Win+P first.", this::toggleProjector)),
+            tool("📽 Projector", "Show the entire map without fog of war on a local second screen."
+                + " Set Windows to Extend with Win+P first.", this::toggleProjector)),
             toolGroup("🛏 PARTY",
+            tool("Chat", "Open session chat", () -> SessionChatUi.show(owner)),
             tool("Rest...", "Give every player on the map a short or long rest", this::openPartyRestDialog)),
             toolGroup("🎵 MUSIC", buildMusicControls()),
             toolGroup("⏱ TIMER", timer),
             toolGroup("💾 BATTLE",
             tool("Save", "Write the battle state back to the campaign", () -> {
-                saveMap();
-                status("Battle state saved.");
+                if (trySaveMap()) status("Battle state saved.");
             }),
-            tool("Close", "Close the battle map", stage::close))
+            recoveryButton(),
+            exportButton(),
+            tool("Close", "Close the battle map", () -> {
+                var request = new javafx.stage.WindowEvent(stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST);
+                javafx.event.Event.fireEvent(stage, request);
+                if (!request.isConsumed()) stage.close();
+            }))
         );
         return bar;
     }
@@ -462,7 +575,7 @@ public class BattleMapWindow {
     private void setMapPlaylist(com.dnd.music.MusicLibrary.Playlist playlist) {
         map.setMusicPlaylistId(playlist == null ? null : playlist.getId());
         dirty = true;
-        saveMap();
+        if (!trySaveMap()) return;
         if (playlist != null) {
             com.dnd.ui.music.MusicPlayer.get().playMapMusic(musicLibrary(), playlist.getId());
             status("\"" + playlist.getName() + "\" will play whenever this map is opened.");
@@ -481,6 +594,20 @@ public class BattleMapWindow {
             status("⚔ Combat music!");
         }
         return started;
+    }
+
+    private Button recoveryButton() {
+        Button button = tool("Save Copy...", "Save the current battle as a separate GM map",
+            () -> owner.saveMapCopy(draft));
+        button.setId("shared-map-recovery");
+        return button;
+    }
+
+    private Button exportButton() {
+        Button button = tool("Export Draft...", "Export the shared draft as a separate JSON file",
+            () -> owner.exportMapDraft(draft));
+        button.setId("shared-map-export");
+        return button;
     }
 
     private Button tool(String text, String tooltip, Runnable action) {
@@ -584,6 +711,8 @@ public class BattleMapWindow {
             if (hit != null && hit.getPosition() != null) {
                 dragOriginX = hit.getPosition().getX();
                 dragOriginY = hit.getPosition().getY();
+                dragLastX = dragOriginX;
+                dragLastY = dragOriginY;
                 dragReachable = TokenSupport.isCreature(hit)
                     ? MovementCalculator.reachableFrom(map, hit, TokenSupport.combatOf(hit).movementRemaining())
                     : null;
@@ -632,7 +761,11 @@ public class BattleMapWindow {
         }
 
         try {
-            map.moveObject(token, cx, cy);
+            if (!mutateVisibility(() -> map.moveObject(token, cx, cy))) return;
+            if (token == dragging) {
+                dragLastX = cx;
+                dragLastY = cy;
+            }
             dirty = true;
             // Mid-drag the overlay keeps showing the range measured from where the move
             // began, since the cost of this move isn't charged until the token is dropped.
@@ -663,9 +796,11 @@ public class BattleMapWindow {
             status("Choose an unoccupied destination.");
             return;
         }
-        map.removeObject(token);
-        map.getCell(cx, cy).addOccupant(token);
-        token.setPosition(new Position(cx, cy));
+        if (!mutateVisibility(() -> {
+            map.removeObject(token);
+            map.getCell(cx, cy).addOccupant(token);
+            token.setPosition(new Position(cx, cy));
+        })) return;
         dirty = true;
         updateReachable(token);
         render();
@@ -678,13 +813,12 @@ public class BattleMapWindow {
             clearDragOrigin();
             return;
         }
-        Position end = token.getPosition();
-        if (end == null || (end.getX() == dragOriginX && end.getY() == dragOriginY)) {
+        if (dragLastX < 0 || dragLastY < 0 || (dragLastX == dragOriginX && dragLastY == dragOriginY)) {
             clearDragOrigin();
             return;
         }
         CombatState state = TokenSupport.combatOf(token);
-        int spent = dragReachable[end.getY()][end.getX()];
+        int spent = dragReachable[dragLastY][dragLastX];
         if (spent > 0) {
             state.setMovementUsed(state.getMovementUsed() + spent);
             status(TokenSupport.nameOf(token) + " moved " + spent + " square" + (spent == 1 ? "" : "s")
@@ -697,6 +831,7 @@ public class BattleMapWindow {
 
     private void clearDragOrigin() {
         dragOriginX = dragOriginY = -1;
+        dragLastX = dragLastY = -1;
         dragReachable = null;
     }
 
@@ -722,7 +857,7 @@ public class BattleMapWindow {
         owner.styleDialog(confirm);
         if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
 
-        map.removeObject(token);
+        if (!mutateVisibility(() -> map.removeObject(token))) return;
         initiative.remove(token);
         decorations.selected = null;
         decorations.reachable = null;
@@ -767,7 +902,7 @@ public class BattleMapWindow {
             status("Can't wall off a square with something standing on it.");
             return;
         }
-        cell.setPassable(!cell.isPassable());
+        if (!mutateVisibility(() -> cell.setPassable(!cell.isPassable()))) return;
         dirty = true;
         render();
         status("(" + cx + ", " + cy + ") is now " + (cell.isPassable() ? "floor." : "a wall."));
@@ -782,6 +917,8 @@ public class BattleMapWindow {
     private MenuButton buildTerrainMenu() {
         MenuButton menu = new MenuButton("Terrain");
         menu.getStyleClass().add("dnd-button");
+        menu.setMinWidth(Region.USE_PREF_SIZE);
+        menu.setMaxWidth(Region.USE_PREF_SIZE);
         menu.setTooltip(new Tooltip("Paint difficult, water or climbable ground onto the map"));
         menu.setOnShowing(e -> {
             menu.getItems().clear();
@@ -820,7 +957,7 @@ public class BattleMapWindow {
 
     private void paintTerrainAt(int cx, int cy) {
         if (cx < 0 || cy < 0 || cx >= map.getWidth() || cy >= map.getHeight()) return;
-        map.getCell(cx, cy).setTerrain(paintTerrain);
+        if (!mutateVisibility(() -> map.getCell(cx, cy).setTerrain(paintTerrain))) return;
         dirty = true;
         render();
     }
@@ -887,6 +1024,8 @@ public class BattleMapWindow {
         }
         dirty = true;
         refreshAll();
+        initiativeActive = true;
+        publishTurns();
         status("Initiative updated for " + combatants.size() + " combatant"
             + (combatants.size() == 1 ? "" : "s") + ".");
         if (!combatants.isEmpty()) startCombatMusic();
@@ -915,13 +1054,96 @@ public class BattleMapWindow {
     }
 
     private void refreshAll() {
+        initializeNewTokens();
         rebuildInitiative();
+        publishTurns();
         decorations.currentTurn = initiative.current();
         if (roundLabel != null) roundLabel.setText("Round " + initiative.round());
         // Only rebuild the roster when it is the visible panel; otherwise this would throw
         // away a token detail sheet the DM is working in.
         if (panelHost != null && detailScroll == null) showRoster();
         render();
+    }
+
+    private boolean containsToken(MapObject token) {
+        var position = token == null ? null : token.getPosition();
+        return position != null && position.getX() >= 0 && position.getY() >= 0
+            && position.getX() < map.getWidth() && position.getY() < map.getHeight()
+            && map.getCell(position.getX(), position.getY()).getOccupants().contains(token);
+    }
+
+    private boolean draftCurrent() {
+        try {
+            draft.requireCurrent();
+            conflictReported = false;
+            return true;
+        } catch (RuntimeException error) {
+            if (!conflictReported) {
+                conflictReported = true;
+                owner.showMapConflict(draft, error);
+            }
+            return false;
+        }
+    }
+
+    private boolean mutateVisibility(Runnable mutation) {
+        try {
+            draft.mutateVisibility(mutation);
+            return true;
+        } catch (RuntimeException error) {
+            if (!draftCurrent()) return false;
+            throw error;
+        }
+    }
+
+    private boolean guardedByCellMutation(javafx.scene.input.MouseEvent event) {
+        return event.getTarget() == canvas && event.getButton() == javafx.scene.input.MouseButton.PRIMARY
+            && (wallPaintMode || paintTerrain != null);
+    }
+
+    private void sharedMapChanged() {
+        if (dragging != null) {
+            commitMovementCost(dragging);
+            dragging = null;
+        }
+        if (decorations.selected != null && !containsToken(decorations.selected)) {
+            decorations.selected = null;
+            decorations.reachable = null;
+            showRoster();
+        } else if (decorations.selected != null) {
+            updateReachable(decorations.selected);
+        }
+        if (detailToken != null && !containsToken(detailToken)) showRoster();
+        if (decorations.rangeOrigin != null && !containsToken(decorations.rangeOrigin)) {
+            decorations.rangeOrigin = null;
+            decorations.rangeCells = 0;
+            decorations.rangeRadiusCells = 0;
+        }
+        if ((armedCaster != null && !containsToken(armedCaster))
+            || (armedFeatureUser != null && !containsToken(armedFeatureUser))
+            || (armedAttacker != null && !containsToken(armedAttacker))) {
+            cancelCastSilently();
+            cancelFeatureAndAttackSilently();
+        }
+        refreshAll();
+    }
+
+    private void initializeNewTokens() {
+        for (MapObject token : allCreatures()) {
+            if (!knownTokens.add(token)) continue;
+            if (token instanceof PlayerToken player && player.getCharacter() != null) {
+                var sheet = repos.players().getById(player.getCharacter().getId());
+                if (sheet != null) {
+                    var cls = sheet.getClassId() == null ? null : repos.classes().getById(sheet.getClassId());
+                    boolean seeded = com.dnd.model.character.Progression.ensureSlots(sheet, cls);
+                    boolean hadVitals = sheet.getMaxHitPoints() > 0;
+                    TokenSupport.refreshFromSheet(player, sheet);
+                    if (seeded || !hadVitals) repos.players().save(sheet);
+                    markSynced(player, sheet);
+                }
+            }
+            seedSpeed(token);
+        }
     }
 
     /**
@@ -941,29 +1163,36 @@ public class BattleMapWindow {
     private boolean renderPending;
 
     private void renderNow() {
-        if (canvas == null) return;
+        if (canvas == null || !battleOpen) return;
+        if (!draftCurrent()) return;
+        publishTurns();
         decorations.currentTurn = initiative.current();
         if (roundLabel != null) roundLabel.setText("Round " + initiative.round());
         renderer.render(canvas, map, decorations);
-        if (projector != null) {
-            projector.update(map, decorations.currentTurn);
-            projector.showRange(decorations.rangeOrigin, decorations.rangeCells, decorations.rangeRadiusCells);
-        }
+        if (projector != null) projector.update(map, decorations);
+        draft.changed(this);
     }
 
     private void toggleProjector() {
-        if (projector == null) projector = new ProjectorWindow(uiSession.campaignRoot());
+        if (projector == null) projector = new ProjectorWindow(uiSession.campaignRoot(),
+            () -> uiSession.getSession() == null ? null : uiSession.getSession().getFirebaseSync(),
+            message -> owner.showError("Could not remove an old shared map. Older clients may still see it.",
+                new IllegalStateException(message)));
         if (projector.isShowing()) {
             projector.close();
             status("Projector view closed.");
             return;
         }
-        projector.update(map, decorations.currentTurn);
-        projector.showRange(decorations.rangeOrigin, decorations.rangeCells, decorations.rangeRadiusCells);
+        Alert warning = new Alert(Alert.AlertType.CONFIRMATION,
+            "The local projector shows the entire map, including hidden areas and tokens. It has no fog of war. "
+                + "Online map sharing is disabled until individual fog of war is ready. Open the full map locally?");
+        warning.setTitle("Full map visibility");
+        warning.setHeaderText("Players can see the entire map");
+        owner.styleDialog(warning);
+        if (warning.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        projector.update(map, decorations);
         projector.show(canvas.getScene().getWindow());
-        status(javafx.stage.Screen.getScreens().size() > 1
-            ? "Projector view is on the second screen. Players see only the map; press Esc there or this button again to close."
-            : "Only one screen found - the projector view opened as a window. Set Windows to Extend (Win+P) and reopen it.");
+        status("Local projector shows the entire map without fog of war. Online map sharing is disabled.");
     }
 
     private void showRoster() {
@@ -1027,7 +1256,7 @@ public class BattleMapWindow {
         kind.getStyleClass().add("subtitle-label");
 
         VBox text = new VBox(1, name, kind, healthBar(state, 190));
-        HBox row = new HBox(8, portrait(token, 34), text);
+        HBox row = new HBox(8, portrait(token, 34, false), text);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(4));
         row.getStyleClass().add("roster-row");
@@ -1038,6 +1267,7 @@ public class BattleMapWindow {
 
     private void select(MapObject token) {
         decorations.selected = token;
+        updateReachable(token);
         showDetail(token);
         render();
     }
@@ -1063,7 +1293,7 @@ public class BattleMapWindow {
         return bar;
     }
 
-    private Node portrait(MapObject token, double size) {
+    private Node portrait(MapObject token, double size, boolean canPresent) {
         String path = TokenSupport.imagePathOf(token);
         if (path != null && uiSession.campaignRoot() != null) {
             Image img = ImageStore.load(uiSession.campaignRoot(), path);
@@ -1074,6 +1304,16 @@ public class BattleMapWindow {
                 view.setPreserveRatio(false);
                 Circle clip = new Circle(size / 2, size / 2, size / 2);
                 view.setClip(clip);
+                if (canPresent) {
+                    Button show = new Button("", view);
+                    show.setId("battle-present-portrait");
+                    show.setStyle("-fx-padding: 0; -fx-min-width: 0; -fx-cursor: hand;");
+                    String label = UiTranslator.text("Show portrait full screen");
+                    show.setAccessibleText(label);
+                    show.setTooltip(new Tooltip(label));
+                    show.setOnAction(event -> presentPortrait(show, img));
+                    return show;
+                }
                 return view;
             }
         }
@@ -1083,6 +1323,34 @@ public class BattleMapWindow {
         initials.setStyle("-fx-text-fill: white; -fx-font-weight: bold;");
         fallback.getChildren().addAll(circle, initials);
         return fallback;
+    }
+
+    private static void presentPortrait(Node source, Image image) {
+        Stage presentation = new Stage();
+        var battle = source.getScene().getWindow();
+        presentation.initOwner(battle);
+        presentation.initModality(Modality.WINDOW_MODAL);
+        presentation.setTitle(UiTranslator.text("Portrait"));
+        ImageView full = new ImageView(image);
+        full.setPreserveRatio(true);
+        StackPane background = new StackPane(full);
+        background.setStyle("-fx-background-color: black;");
+        full.fitWidthProperty().bind(background.widthProperty());
+        full.fitHeightProperty().bind(background.heightProperty());
+        Scene scene = new Scene(background, 800, 600, Color.BLACK);
+        com.dnd.ui.ReportUi.markPresentation(scene);
+        scene.setOnKeyPressed(event -> {
+            if (event.getCode() == KeyCode.ESCAPE) presentation.close();
+        });
+        presentation.setScene(scene);
+        presentation.setX(battle.getX());
+        presentation.setY(battle.getY());
+        presentation.setFullScreenExitHint("");
+        presentation.fullScreenProperty().addListener((obs, previous, active) -> {
+            if (!active) presentation.close();
+        });
+        presentation.setFullScreen(true);
+        presentation.show();
     }
 
     // ── Detail panel ────────────────────────────────────────────────────────
@@ -1119,7 +1387,7 @@ public class BattleMapWindow {
         Label acLabel = new Label("🛡 AC " + ac.total());
         acLabel.getStyleClass().add("subtitle-label");
         acLabel.setTooltip(new Tooltip(ac.breakdown()));
-        panel.getChildren().add(new HBox(10, portrait(token, 56), new VBox(2, name, kind, acLabel)));
+        panel.getChildren().add(new HBox(10, portrait(token, 56, true), new VBox(2, name, kind, acLabel)));
 
         String description = TokenSupport.descriptionOf(token);
         if (description != null && !description.isBlank()) {
@@ -1154,15 +1422,16 @@ public class BattleMapWindow {
         panel.getChildren().addAll(new Separator(), owner.sectionLabel("Movement"));
         panel.getChildren().add(buildMovementEditor(token, state));
 
-        panel.getChildren().addAll(new Separator(), owner.sectionLabel("Stats"));
-        panel.getChildren().add(buildInitiativeEditor(state));
-        panel.getChildren().add(buildStatsGrid(token));
-        panel.getChildren().add(buildSkillsList(token));
-
         if (TokenSupport.hasSettableLevel(token) || TokenSupport.xpOf(token) >= 0) {
             panel.getChildren().addAll(new Separator(), owner.sectionLabel("Level & XP"));
             panel.getChildren().add(buildLevelXpEditor(token));
         }
+        panel.getChildren().addAll(new Separator(), owner.sectionLabel("Defeat rewards"), buildRewardEditor(token, state));
+
+        panel.getChildren().addAll(new Separator(), owner.sectionLabel("Stats"));
+        panel.getChildren().add(buildInitiativeEditor(state));
+        panel.getChildren().add(buildStatsGrid(token));
+        panel.getChildren().add(buildSkillsList(token));
 
         List<Spell> spells = resolveSpells(token);
         if (!spells.isEmpty()) {
@@ -1289,6 +1558,7 @@ public class BattleMapWindow {
         fail.setTooltip(new Tooltip("Count a failed death save; the third one kills"));
         fail.setOnAction(e -> {
             state.failDeathSave();
+            if (state.isDead()) awardDefeatXp(token);
             afterVitalsChange(token);
         });
 
@@ -1310,6 +1580,7 @@ public class BattleMapWindow {
         kill.getStyleClass().add("danger-button");
         kill.setOnAction(e -> {
             state.setDead(true);
+            awardDefeatXp(token);
             afterVitalsChange(token);
         });
 
@@ -1324,8 +1595,15 @@ public class BattleMapWindow {
 
         fail.setDisable(state.getCurrentHitPoints() > 0 || state.isDead());
         succeed.setDisable(state.getCurrentHitPoints() > 0 || state.isDead());
+        kill.setDisable(state.isDead());
         for (Button button : List.of(fail, succeed, kill, revive)) button.setMinWidth(Region.USE_PREF_SIZE);
         FlowPane row = new FlowPane(6, 6, fail, succeed, kill, revive);
+        if (state.isDead() && !state.isXpRewardResolved() && (state.getKillXp() > 0 || state.getSharedXp() > 0)) {
+            row.getChildren().add(owner.btn("Resolve defeat XP", () -> {
+                awardDefeatXp(token);
+                showDetail(token);
+            }));
+        }
         return new VBox(6, owner.body("Death saves: " + state.getDeathSaveSuccesses()
             + " successes / " + state.getDeathSaveFailures() + " failures"), row);
     }
@@ -1492,12 +1770,11 @@ public class BattleMapWindow {
 
         int xp = TokenSupport.xpOf(token);
         if (xp >= 0) {
-            Spinner<Integer> xpSpinner = new Spinner<>(0, 9_999_999, xp);
+            Spinner<Integer> xpSpinner = new Spinner<>(0, Integer.MAX_VALUE, xp);
             xpSpinner.setPrefWidth(110);
             xpSpinner.setEditable(true);
             xpSpinner.valueProperty().addListener((obs, o, n) -> {
-                TokenSupport.addXpOf(token, n - o);
-                saveTokenToRoster(token);
+                changeTokenXp(token, (long) n - o);
                 dirty = true;
             });
 
@@ -1507,8 +1784,8 @@ public class BattleMapWindow {
             Button addXpBtn = new Button("Award XP");
             addXpBtn.getStyleClass().add("dnd-button");
             addXpBtn.setOnAction(e -> {
-                TokenSupport.addXpOf(token, award.getValue());
-                saveTokenToRoster(token);
+                if (!commitXpAmount(award, 1, 999999)) return;
+                changeTokenXp(token, award.getValue());
                 dirty = true;
                 showDetail(token);
             });
@@ -1519,6 +1796,127 @@ public class BattleMapWindow {
         return grid;
     }
 
+    private void changeTokenXp(MapObject token, long delta) {
+        if (token instanceof PlayerToken player && player.getCharacter() != null) {
+            var before = repos.players().getById(player.getCharacter().getId());
+            if (before == null) return;
+            var after = com.dnd.data.JsonMappers.create().convertValue(before, PlayerCharacter.class);
+            after.setXp((int) Math.clamp(before.getXp() + delta, 0, Integer.MAX_VALUE));
+            try {
+                repos.players().updateIfUnchanged(before, after);
+                updateTokenXp(java.util.Map.of(after.getId(), after.getXp()));
+            } catch (IllegalStateException | com.dnd.data.DataAccessException e) {
+                owner.showError("Couldn't update XP", e);
+            }
+        } else {
+            TokenSupport.addXpOf(token, (int) delta);
+            saveTokenToRoster(token);
+        }
+    }
+
+    private Node buildRewardEditor(MapObject token, CombatState state) {
+        Spinner<Integer> kill = new Spinner<>(0, Integer.MAX_VALUE, state.getKillXp());
+        Spinner<Integer> shared = new Spinner<>(0, Integer.MAX_VALUE, state.getSharedXp());
+        for (var input : List.of(kill, shared)) {
+            input.setEditable(true);
+            input.setPrefWidth(110);
+        }
+        Button apply = owner.btn("Save XP values", () -> {
+            if (!commitXpAmount(kill, 0, Integer.MAX_VALUE) || !commitXpAmount(shared, 0, Integer.MAX_VALUE)) return;
+            state.setKillXp(kill.getValue());
+            state.setSharedXp(shared.getValue());
+            if (state.getXpRewardId() == null && (state.getKillXp() > 0 || state.getSharedXp() > 0))
+                state.setXpRewardId(java.util.UUID.randomUUID().toString());
+            dirty = true;
+            showDetail(token);
+        });
+        GridPane grid = new GridPane();
+        grid.setHgap(8);
+        grid.setVgap(5);
+        grid.addRow(0, owner.body("Finisher XP:"), kill);
+        grid.addRow(1, owner.body("Shared XP:"), shared);
+        grid.add(apply, 1, 2);
+        apply.setDisable(state.isXpRewardResolved());
+        if (state.isXpRewardResolved()) grid.add(owner.body("Reward already recorded"), 0, 3, 2, 1);
+        return grid;
+    }
+
+    private boolean commitXpAmount(Spinner<Integer> input, int min, int max) {
+        try {
+            int amount = Integer.parseInt(input.getEditor().getText().strip());
+            if (amount < min || amount > max) throw new NumberFormatException();
+            input.getValueFactory().setValue(amount);
+            return true;
+        } catch (NumberFormatException e) {
+            status("Enter a whole XP amount from " + min + " to " + max + ".");
+            return false;
+        }
+    }
+
+    private void awardDefeatXp(MapObject defeated) {
+        var state = TokenSupport.combatOf(defeated);
+        if (!state.isDead() || state.isXpRewardResolved() || state.getKillXp() == 0 && state.getSharedXp() == 0) return;
+        var party = new java.util.LinkedHashMap<String, String>();
+        for (var actor : allCreatures()) {
+            if (actor instanceof PlayerToken pc && pc.getCharacter() != null) {
+                party.putIfAbsent(pc.getCharacter().getId(), TokenSupport.nameOf(actor));
+            }
+        }
+        if (party.isEmpty()) {
+            status("Defeat XP is pending: no player characters are on the map.");
+            return;
+        }
+        String finisher = state.getDownedByPlayerId();
+        if (state.getKillXp() > 0 && !party.containsKey(finisher)) {
+            var choices = new java.util.LinkedHashMap<String, String>();
+            party.forEach((id, name) -> choices.put(name + " (" + id + ")", id));
+            var labels = choices.keySet().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+            ChoiceDialog<String> dialog = new ChoiceDialog<>(null, labels);
+            dialog.setTitle("Finishing XP");
+            dialog.setHeaderText("Choose who finished " + TokenSupport.nameOf(defeated));
+            dialog.setContentText("Finishing character:");
+            owner.styleDialog(dialog);
+            finisher = dialog.showAndWait().map(choices::get).orElse(null);
+            if (finisher == null) {
+                status("Defeat XP is pending. Use Resolve defeat XP to choose a finisher.");
+                return;
+            }
+        }
+        if (state.getXpRewardId() == null) state.setXpRewardId(java.util.UUID.randomUUID().toString());
+        dirty = true;
+        try {
+            // Persist the reward identity before the roster write so a retry after reopening reuses it.
+            saveMap();
+            var award = com.dnd.data.BattleXp.award(repos, map.getId() + "/" + state.getXpRewardId(), state.getKillXp(),
+                state.getSharedXp(), finisher, party.keySet());
+            updateTokenXp(award.totals());
+            state.setXpRewardResolved(true);
+            dirty = true;
+            if (award.applied()) status("Defeat XP recorded for " + TokenSupport.nameOf(defeated)
+                + (state.getSharedXp() == 0 ? "." : ": " + award.share() + " shared XP each"
+                    + (award.remainder() == 0 ? "." : " (" + award.remainder() + " left over).")));
+            else status("Defeat XP was already recorded.");
+        } catch (IllegalArgumentException | IllegalStateException | com.dnd.data.DataAccessException e) {
+            owner.showError("Couldn't award defeat XP", e);
+        }
+    }
+
+    private void updateTokenXp(java.util.Map<String, Integer> totals) {
+        for (var actor : allCreatures()) {
+            if (actor instanceof PlayerToken pc && pc.getCharacter() != null) {
+                var total = totals.get(pc.getCharacter().getId());
+                if (total != null) pc.getCharacter().setXp(total);
+            }
+        }
+    }
+
+    private void recordDowning(MapObject target, MapObject source, int hpBefore) {
+        var state = TokenSupport.combatOf(target);
+        if (hpBefore <= 0 || state.getCurrentHitPoints() > 0) return;
+        state.setDownedByPlayerId(source instanceof PlayerToken pc && pc.getCharacter() != null
+            ? pc.getCharacter().getId() : null);
+    }
+
     /**
      * Persists the token's underlying model straight to its campaign repository so a level-up
      * or XP award made mid-fight is visible everywhere else (the DM's entity list, the player's
@@ -1526,7 +1924,8 @@ public class BattleMapWindow {
      */
     private void saveTokenToRoster(MapObject token) {
         if (token instanceof PlayerToken t && t.getCharacter() != null) {
-            repos.players().save(t.getCharacter());
+            // Merged onto the stored sheet; saving the embedded copy whole would undo edits made elsewhere.
+            pushToSheet(token);
         } else if (token instanceof NpcToken t && t.getNpc() != null) {
             repos.npcs().save(t.getNpc());
         }
@@ -1542,7 +1941,7 @@ public class BattleMapWindow {
         CombatState state = TokenSupport.combatOf(token);
         boolean energy = state.effectiveCastingResource() == com.dnd.model.magic.CastingResource.ENERGY_CHARGES;
         java.util.Map<String, com.dnd.model.item.crafting.Device> devices = carriedDevices(token);
-        for (Spell spell : spells) {
+        for (Spell spell : com.dnd.ui.components.DisplayOrder.named(spells, Spell::getName)) {
             String label = spell.getName() + "  ·  lvl " + spell.getLevel()
                 + (spell.getManaCost() > 0 ? "  ·  " + spell.getManaCost() + " mana" : "")
                 + (spell.getRange() > 0 ? "  ·  " + spell.getRange() + " ft" : "")
@@ -1574,7 +1973,7 @@ public class BattleMapWindow {
     private Node buildAbilityList(MapObject token, List<Ability> abilities) {
         VBox box = new VBox(2);
         CombatState state = TokenSupport.combatOf(token);
-        for (Ability ability : abilities) {
+        for (Ability ability : com.dnd.ui.components.DisplayOrder.named(abilities, Ability::getName)) {
             String label = ability.getName()
                 + (ability.getRange() > 0 ? "  ·  " + (int) ability.getRange() + " ft" : "")
                 + (ability.getRadius() > 0 ? "  ·  " + (int) ability.getRadius() + " ft blast" : "");
@@ -1606,7 +2005,7 @@ public class BattleMapWindow {
             && action.getChargeLevel() == armedCast.getChargeLevel();
         if (armed) row.getStyleClass().add("selected-row");
 
-        String blocked = CastResolver.blockedReason(token, action);
+        String blocked = castBlockedReason(token, action);
         String tip = description == null || description.isBlank() ? "" : description + "\n\n";
         String hint = blocked != null ? blocked
             : switch (action.getTargeting()) {
@@ -1648,7 +2047,7 @@ public class BattleMapWindow {
     private Node buildFeatureList(MapObject token, CombatState state, FeatureRules.Kit kit) {
         VBox box = new VBox(4);
         String name = TokenSupport.nameOf(token);
-        for (FeatureRules.Action action : kit.getActions()) {
+        for (FeatureRules.Action action : com.dnd.ui.components.DisplayOrder.named(kit.getActions(), FeatureRules.Action::getName)) {
             int left = action.usesLeft(state.getFeatureUses());
             Label label = new Label(action.getName() + "  ·  " + action.usesLabel(state.getFeatureUses()));
             label.getStyleClass().add(left > 0 ? "body-label" : "muted-label");
@@ -1699,7 +2098,7 @@ public class BattleMapWindow {
         int rageBonus = state.meleeDamageBonus();
         if (rageBonus > 0) box.getChildren().add(owner.body("+" + rageBonus + " damage on Strength melee attacks"));
 
-        for (FeatureRules.Passive passive : kit.getPassives()) {
+        for (FeatureRules.Passive passive : com.dnd.ui.components.DisplayOrder.named(kit.getPassives(), FeatureRules.Passive::name)) {
             Label p = new Label("• " + passive.name());
             p.getStyleClass().add("muted-label");
             p.setWrapText(true);
@@ -1809,7 +2208,8 @@ public class BattleMapWindow {
         if (!(token instanceof PlayerToken pt) || pt.getCharacter() == null) return box;
         CombatState state = TokenSupport.combatOf(token);
         int rage = state.meleeDamageBonus();
-        for (FeatureRules.Attack attack : FeatureRules.attacks(pt.getCharacter(), kit, repos.items()::getById)) {
+        for (FeatureRules.Attack attack : com.dnd.ui.components.DisplayOrder.named(
+                FeatureRules.attacks(pt.getCharacter(), kit, repos.items()::getById), FeatureRules.Attack::name)) {
             boolean raging = rage > 0 && attack.melee() && attack.strengthBased();
             Label row = new Label(attack.name() + "  ·  " + signed(attack.toHit()) + " to hit  ·  "
                 + attack.damageLabel() + (raging ? " (+" + rage + " rage)" : "")
@@ -1959,7 +2359,9 @@ public class BattleMapWindow {
             int furyBonus = furyBox.isSelected() && fury != null
                 && FeatureRules.spend(attackerState.getFeatureUses(), fury, 1) ? level : 0;
             int total = Math.max(0, diceTotal + sneakTotal + attack.damageBonus() + rage + furyBonus);
+            int hpBefore = targetState.getCurrentHitPoints();
             CombatRules.Hit landed = CombatRules.damage(targetState, total, attack.damageType());
+            recordDowning(target, attacker, hpBefore);
             List<String> detail = new ArrayList<>();
             if (attack.dice() != null) detail.add(attack.dice() + (crit.isSelected() ? " (crit)" : "") + ": " + diceTotal);
             if (sneakTotal > 0) detail.add("Sneak Attack: " + sneakTotal);
@@ -2014,8 +2416,13 @@ public class BattleMapWindow {
     }
 
     /** As above; {@code feature} is the class/race feature spent once the cast lands. */
+    private String castBlockedReason(MapObject caster, CastResolver.Castable action) {
+        if (action != null && action.isEncounterManaRecovery() && !initiativeActive) return "Start initiative first.";
+        return CastResolver.blockedReason(caster, action);
+    }
+
     private void armCast(MapObject caster, CastResolver.Castable action, FeatureRules.Action feature) {
-        String blocked = CastResolver.blockedReason(caster, action);
+        String blocked = castBlockedReason(caster, action);
         if (blocked != null) {
             status(blocked);
             return;
@@ -2126,7 +2533,9 @@ public class BattleMapWindow {
             rolledEffectDice.add(entered);
         }
 
-        CastResolver.Outcome outcome = CastResolver.cast(caster, action, targets, distanceFeet, rolledDamage,
+        var hpBefore = new java.util.IdentityHashMap<MapObject, Integer>();
+        for (var target : defence.targets()) hpBefore.put(target, TokenSupport.combatOf(target).getCurrentHitPoints());
+        CastResolver.Outcome outcome = CastResolver.cast(caster, action, defence.targets(), distanceFeet, rolledDamage,
             rolledEffectDice, defence.rules(), defence.rolls());
         if (!outcome.isSuccess()) {
             if (!action.needsTarget()) {
@@ -2153,18 +2562,20 @@ public class BattleMapWindow {
         refreshAll();
         showDetail(caster);
         logLines(outcome.getMessage(), outcome.getLog());
+        hpBefore.forEach((target, hp) -> recordDowning(target, caster, hp));
     }
 
     private record CastRolls(com.dnd.model.combat.CastChecks rules,
-                             java.util.Map<MapObject, com.dnd.model.combat.CastChecks.Rolls> rolls) { }
+                             java.util.Map<MapObject, com.dnd.model.combat.CastChecks.Rolls> rolls,
+                             List<MapObject> targets) { }
 
     private CastRolls promptCastChecks(MapObject caster, CastResolver.Castable action, List<MapObject> targets) {
         var defaults = action.getChecks();
-        if (targets.isEmpty() || (!defaults.needsRolls() && action.getDamage() == null
+        if (targets.isEmpty() || (!action.choosesAreaTargets() && !defaults.needsRolls() && action.getDamage() == null
                 && action.getEffects().isEmpty())) {
-            return new CastRolls(defaults, java.util.Map.of());
+            return new CastRolls(defaults, java.util.Map.of(), targets);
         }
-        CheckBox attack = new CheckBox("Caster attack roll");
+        CheckBox attack = new CheckBox("Caster rolls to hit against Armor Class");
         attack.setSelected(defaults.isAttackRoll());
         ComboBox<String> save = new ComboBox<>();
         save.getItems().add("none");
@@ -2188,11 +2599,31 @@ public class BattleMapWindow {
         attackBonus.setId("cast-attack-bonus");
         Spinner<Integer> dc = new Spinner<>(0, 1000, defaults.getSaveDc() == null ? dcValue : defaults.getSaveDc());
         dc.setId("cast-save-dc");
-        VBox form = new VBox(8, owner.body("Override these rules for this cast only."), attack,
-            owner.body("Attack bonus"), attackBonus, owner.body("Target saving throw"), save,
-            owner.body("Save DC"), dc, owner.body("Damage on successful save"), damage);
+        var savingThrowOff = save.valueProperty().isEqualTo("none");
+        attackBonus.disableProperty().bind(attack.selectedProperty().not());
+        dc.disableProperty().bind(savingThrowOff);
+        damage.disableProperty().bind(savingThrowOff);
+        Label explanation = owner.body("Enter the raw d20 rolls. AC, bonuses and save DC are filled in for you and can be overridden for this cast.");
+        explanation.setWrapText(true);
+        Label sequence = owner.body("");
+        sequence.setWrapText(true);
+        Runnable explain = () -> sequence.setText(attack.isSelected()
+            ? (savingThrowOff.get() ? "Roll to hit: caster's d20 + attack bonus vs. target's AC. A miss does nothing."
+                : "First roll to hit against AC. On a hit, the target rolls its saving throw against the save DC. On a miss, skip the save.")
+            : (savingThrowOff.get() ? "No attack roll or saving throw: the spell applies directly."
+                : "Each target rolls d20 + its saving throw bonus against the save DC. No attack roll is needed."));
+        attack.selectedProperty().addListener((o, a, b) -> explain.run());
+        save.valueProperty().addListener((o, a, b) -> explain.run());
+        explain.run();
+        VBox form = new VBox(8, explanation, sequence, attack,
+            owner.body("Caster's attack bonus"), attackBonus, owner.body("Ability each target saves with"), save,
+            owner.body("Save DC (number to meet or beat)"), dc, owner.body("Damage on a successful save"), damage);
         List<Spinner<Integer>> inputs = new ArrayList<>(List.of(attackBonus, dc));
         java.util.Map<MapObject, List<Spinner<Integer>>> fields = new java.util.LinkedHashMap<>();
+        java.util.Map<MapObject, CheckBox> targetChoices = new java.util.LinkedHashMap<>();
+        if (action.choosesAreaTargets()) {
+            form.getChildren().add(owner.body("Only checked creatures in the area will be affected."));
+        }
         for (MapObject target : targets) {
             Spinner<Integer> attackDie = new Spinner<>(1, 20, 10);
             Spinner<Integer> armor = new Spinner<>(0, 1000, armorClassOf(target).total());
@@ -2227,9 +2658,22 @@ public class BattleMapWindow {
             inputs.addAll(fields.get(target));
             Label name = owner.body(TokenSupport.nameOf(target));
             name.setWrapText(true);
-            form.getChildren().addAll(new Separator(), name, owner.body("Caster d20 / target AC"),
-                new FlowPane(6, 6, attackDie, armor), owner.body("Target save d20 / save bonus"),
-                new FlowPane(6, 6, saveDie, saveBonus));
+            VBox hitNumbers = new VBox(4, owner.body("Caster's d20 / Target's AC"), new FlowPane(6, 6, attackDie, armor));
+            hitNumbers.visibleProperty().bind(attack.selectedProperty());
+            hitNumbers.managedProperty().bind(hitNumbers.visibleProperty());
+            VBox saveNumbers = new VBox(4, owner.body("Target's d20 / Target's save bonus"), new FlowPane(6, 6, saveDie, saveBonus));
+            saveNumbers.visibleProperty().bind(savingThrowOff.not());
+            saveNumbers.managedProperty().bind(saveNumbers.visibleProperty());
+            Node targetLabel = name;
+            if (action.choosesAreaTargets()) {
+                CheckBox include = UiTranslator.skip(new CheckBox(TokenSupport.nameOf(target)));
+                include.setSelected(action.initiallySelectsAreaTarget((caster instanceof PlayerToken) == (target instanceof PlayerToken)));
+                targetChoices.put(target, include);
+                hitNumbers.disableProperty().bind(include.selectedProperty().not());
+                saveNumbers.disableProperty().bind(include.selectedProperty().not());
+                targetLabel = include;
+            }
+            form.getChildren().addAll(new Separator(), targetLabel, hitNumbers, saveNumbers);
         }
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Attack and saving throws");
@@ -2240,6 +2684,11 @@ public class BattleMapWindow {
         scroll.setPrefViewportHeight(500);
         dialog.getDialogPane().setContent(scroll);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        if (!targetChoices.isEmpty()) {
+            dialog.getDialogPane().lookupButton(ButtonType.OK).disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                () -> targetChoices.values().stream().noneMatch(CheckBox::isSelected),
+                targetChoices.values().stream().map(CheckBox::selectedProperty).toArray(javafx.beans.Observable[]::new)));
+        }
         editableNumbers(dialog, form, inputs);
         owner.styleDialog(dialog);
         if (dialog.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return null;
@@ -2248,10 +2697,15 @@ public class BattleMapWindow {
         rules.setSavingThrow(save.getValue());
         rules.setSuccessfulSaveDamage(damage.getValue());
         java.util.Map<MapObject, com.dnd.model.combat.CastChecks.Rolls> rolls = new java.util.LinkedHashMap<>();
-        fields.forEach((target, values) -> rolls.put(target, new com.dnd.model.combat.CastChecks.Rolls(
-            values.get(0).getValue(), attackBonus.getValue(), values.get(1).getValue(),
-            values.get(2).getValue(), values.get(3).getValue(), dc.getValue())));
-        return new CastRolls(rules, rolls);
+        List<MapObject> chosen = targets.stream()
+            .filter(target -> !targetChoices.containsKey(target) || targetChoices.get(target).isSelected()).toList();
+        for (MapObject target : chosen) {
+            var values = fields.get(target);
+            rolls.put(target, new com.dnd.model.combat.CastChecks.Rolls(
+                values.get(0).getValue(), attackBonus.getValue(), values.get(1).getValue(),
+                values.get(2).getValue(), values.get(3).getValue(), dc.getValue()));
+        }
+        return new CastRolls(rules, rolls, chosen);
     }
     /**
      * Asks the DM for the damage they actually rolled on the table for this cast (one total,
@@ -2444,7 +2898,7 @@ public class BattleMapWindow {
             }
         }
         java.util.Set<String> shown = new java.util.HashSet<>();
-        for (Item item : items) {
+        for (Item item : com.dnd.ui.components.DisplayOrder.named(items, Item::getName)) {
             if (!shown.add(item.getId())) continue;
             int n = counts.getOrDefault(item.getId(), 1);
             Label row = new Label("• " + item.getName() + (n > 1 ? "  ×" + n : ""));
@@ -2599,7 +3053,7 @@ public class BattleMapWindow {
             return;
         }
         try {
-            map.placeObject(token, x, y);
+            if (!mutateVisibility(() -> map.placeObject(token, x, y))) return;
         } catch (RuntimeException ex) {
             status("Could not place the token: " + ex.getMessage());
             return;
@@ -2616,7 +3070,7 @@ public class BattleMapWindow {
     }
 
     private void openLinkedMap(com.dnd.model.world.map.MapPin link) {
-        if (dirty) saveMap();
+        if ((dirty || draft.dirty()) && !trySaveMap()) return;
         BattleMapWindow window = new BattleMapWindow(owner, uiSession, link.getMapId());
         if (!window.mapExists()) {
             status("The linked map no longer exists. Remove the pin in the GM page's World Map panel.");
@@ -2626,11 +3080,67 @@ public class BattleMapWindow {
     }
 
     private void saveMap() {
-        var current = repos.maps().getById(map.getId());
-        if (current != null) map.setName(current.getName());
-        pushAllToSheets();
-        repos.maps().save(map);
+        draft.save();
         dirty = false;
+    }
+
+    private boolean trySaveMap() {
+        try {
+            saveMap();
+            return true;
+        } catch (RuntimeException failure) {
+            owner.showError("Could not save the shared map", failure);
+            return false;
+        }
+    }
+
+    private void prepareSharedSave() {
+        var current = initiativeActive ? initiative.position() : null;
+        if (!java.util.Objects.equals(map.getInitiativePosition(), current))
+            draft.mutateDuringSave(() -> map.setInitiativePosition(current));
+        pushAllToSheets();
+    }
+
+    private void publishTurns() {
+        if (!battleOpen) return;
+        var current = initiativeActive ? initiative.position() : null;
+        if (!java.util.Objects.equals(map.getInitiativePosition(), current)) {
+            if (!mutateVisibility(() -> map.setInitiativePosition(current))) return;
+            dirty = true;
+        }
+        if (current == null || current.actorId() == null) {
+            turnId = null;
+            lastTurnView = null;
+            if (BattleTurns.clear(repos.campaignRoot(), this)) notifyTurnChange();
+            return;
+        }
+        if (turnId == null || !current.equals(lastPublishedPosition)) turnId = BattleTurns.newTurn();
+        lastPublishedPosition = current;
+        var view = new BattleTurns.View(turnId, current.round(), initiative.playerDistances());
+        if (view.equals(lastTurnView)) return;
+        lastTurnView = view;
+        if (BattleTurns.publish(repos.campaignRoot(), this, view)) notifyTurnChange();
+    }
+
+    private void notifyTurnChange() {
+        var root = repos.campaignRoot().toAbsolutePath().normalize();
+        var lan = com.dnd.lan.LanSessionServer.current();
+        if (lan != null && root.equals(lan.campaignRoot().toAbsolutePath().normalize())) lan.notifyChanged();
+        var session = uiSession.getSession();
+        if (session == null) return;
+        var sync = session.getFirebaseSync();
+        var context = session.getCampaignContext();
+        if (sync == null || !sync.isHost() || context == null || !root.equals(context.getPath().toAbsolutePath().normalize())) return;
+        var queued = BattleTurns.view(root);
+        TURN_PUSHES.execute(() -> {
+            if (BattleTurns.view(root) != queued || session.getFirebaseSync() != sync) return;
+            try {
+                sync.pushCampaign(root, context.getName());
+            } catch (RuntimeException error) {
+                java.util.logging.Logger.getLogger(BattleMapWindow.class.getName())
+                    .log(java.util.logging.Level.WARNING, "Could not publish the battle turn.", error);
+            }
+        });
     }
 
     // ── Character sheet sync ────────────────────────────────────────────────
@@ -2658,23 +3168,63 @@ public class BattleMapWindow {
             boolean hadVitals = sheet.getMaxHitPoints() > 0;
             TokenSupport.refreshFromSheet(pt, sheet);
             if (seeded || !hadVitals) repos.players().save(sheet);
+            markSynced(pt, sheet);
             dirty = true;
         }
     }
 
-    /** Writes one player token's live vitals, slots, effects, level and XP back to the sheet. */
+    private final java.util.Map<String, String> sheetSyncBase = new java.util.HashMap<>();
+    private final java.util.Map<String, String> tokenSyncBase = new java.util.HashMap<>();
+
+    private void markSynced(PlayerToken pt, PlayerCharacter sheet) {
+        sheetSyncBase.put(sheet.getId(), TokenSupport.sheetSyncKey(sheet));
+        tokenSyncBase.put(sheet.getId(), TokenSupport.tokenSyncKey(pt));
+    }
+
+    private boolean pullChangedSheet(PlayerToken pt, PlayerCharacter sheet) {
+        String base = sheetSyncBase.get(sheet.getId());
+        if (base == null || base.equals(TokenSupport.sheetSyncKey(sheet))) return false;
+        TokenSupport.refreshFromSheet(pt, sheet);
+        markSynced(pt, sheet);
+        dirty = true;
+        return true;
+    }
+
+    private boolean pullChangedSheet(MapObject token) {
+        if (!(token instanceof PlayerToken pt) || pt.getCharacter() == null) return false;
+        var sheet = repos.players().getById(pt.getCharacter().getId());
+        return sheet != null && pullChangedSheet(pt, sheet);
+    }
+
+    private boolean pullChangedSheets() {
+        boolean changed = false;
+        for (MapObject token : allCreatures()) changed |= pullChangedSheet(token);
+        return changed;
+    }
+
+    private void refreshChangedSheets() {
+        if (!pullChangedSheets()) return;
+        refreshAll();
+        if (detailToken != null) showDetail(detailToken);
+    }
+
+    /** Writes live combat values without overwriting roster XP. */
     private void pushToSheet(MapObject token) {
         if (!(token instanceof PlayerToken pt) || pt.getCharacter() == null) return;
         var onToken = pt.getCharacter();
         var sheet = repos.players().getById(onToken.getId());
         if (sheet == null) return;
+        if (TokenSupport.tokenSyncKey(pt).equals(tokenSyncBase.get(onToken.getId()))
+            && pullChangedSheet(pt, sheet)) return;
         CombatState state = TokenSupport.combatOf(token);
         TokenSupport.pushVitals(state, sheet);
         TokenSupport.pushVitals(state, onToken);
         sheet.setLevel(onToken.getLevel());
-        sheet.setXp(onToken.getXp());
+        onToken.setXp(sheet.getXp());
         sheet.setItems(onToken.getItems());
+        sheet.setFurnaceFuel(onToken.getFurnaceFuel());
         repos.players().save(sheet);
+        markSynced(pt, sheet);
     }
 
     private void pushAllToSheets() {
@@ -2697,7 +3247,9 @@ public class BattleMapWindow {
         rabbitRoll.valueProperty().addListener((o, old, value) -> updateDc.run());
         updateDc.run();
         VBox checks = new VBox(8, owner.body("Rabbit's d20 roll (+5 sets the DC)"), rabbitRoll, dc,
-            owner.body("Enter each character's Arcana check total. Success keeps their current state."));
+            owner.body("Enter each character's Arcana check total. Success keeps their current state."
+                + " Rewind removes creatures added after the recorded turn and restores removed creatures,"
+                + " including changes made in the map editor."));
         java.util.Set<MapObject> candidates = new java.util.LinkedHashSet<>(snapshot.getTokens());
         candidates.addAll(allCreatures());
         java.util.Map<MapObject, Spinner<Integer>> totals = new java.util.LinkedHashMap<>();
@@ -2743,7 +3295,7 @@ public class BattleMapWindow {
                     + " / DC " + (rabbitRoll.getValue() + 5) + " - rewinds.");
             }
         });
-        history.restore(map, snapshot, initiative, preserved);
+        if (!mutateVisibility(() -> history.restore(map, snapshot, initiative, preserved))) return;
         CombatState restored = TokenSupport.combatOf(actor);
         // Rewinding cannot refund its own activation; a preserved caster has already paid.
         if (!preserved.contains(actor)) {
@@ -2817,6 +3369,7 @@ public class BattleMapWindow {
         shortRest.setOnAction(e -> {
             Integer hp = askNumber("Short rest", TokenSupport.nameOf(token) + " - HP recovered from hit dice rolled:", 0);
             if (hp == null) return;
+            pullChangedSheet(token);
             com.dnd.model.character.Progression.shortRest(state, isPactCaster(token), hp, TokenSupport.levelOf(token));
             List<String> furnace = refuelOnRest(token, state, false);
             afterVitalsChange(token);
@@ -2828,6 +3381,7 @@ public class BattleMapWindow {
         longRest.getStyleClass().add("dnd-button");
         longRest.setTooltip(new Tooltip("Full HP, mana, spell slots and feature uses; every effect and cooldown cleared"));
         longRest.setOnAction(e -> {
+            pullChangedSheet(token);
             com.dnd.model.character.Progression.longRest(state);
             List<String> furnace = refuelOnRest(token, state, true);
             afterVitalsChange(token);
@@ -2912,20 +3466,34 @@ public class BattleMapWindow {
         dialog.getDialogPane().setContent(grid);
         ButtonType chosen = dialog.showAndWait().orElse(ButtonType.CANCEL);
         if (chosen == ButtonType.CANCEL) return;
+        java.util.Map<PlayerToken, Integer> rolled = new java.util.HashMap<>();
+        for (var entry : rolls.entrySet()) {
+            Spinner<Integer> hp = entry.getValue();
+            try {
+                // A value typed but not yet committed (no Enter / focus change) would otherwise be lost.
+                int typed = Integer.parseInt(hp.getEditor().getText().strip());
+                rolled.put(entry.getKey(), Math.max(0, Math.min(999, typed)));
+            } catch (NumberFormatException ex) {
+                rolled.put(entry.getKey(), hp.getValue());
+            }
+        }
         for (PlayerToken pt : players) {
+            pullChangedSheet(pt);
             CombatState state = TokenSupport.combatOf(pt);
             if (chosen == longType) {
                 com.dnd.model.character.Progression.longRest(state);
                 refuelOnRest(pt, state, true);
             } else {
-                com.dnd.model.character.Progression.shortRest(state, isPactCaster(pt), rolls.get(pt).getValue(),
+                com.dnd.model.character.Progression.shortRest(state, isPactCaster(pt), rolled.get(pt),
                     TokenSupport.levelOf(pt));
                 refuelOnRest(pt, state, false);
             }
         }
         dirty = true;
         pushAllToSheets();
+        rebuildInitiative();
         refreshAll();
+        if (detailToken != null) showDetail(detailToken);
         status(chosen == longType ? "The party takes a long rest." : "The party takes a short rest.");
     }
 

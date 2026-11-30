@@ -44,6 +44,73 @@ public class FirebaseSessionSyncTest {
     }
 
     @Test
+    public void legacyProjectorFramesCannotBePublishedOrReadButHostCanClearThem() {
+        var store = new LocalCloudStore();
+        String id = FirebaseSessionSync.generateSessionId();
+        String key = FirebaseSessionSync.generateSessionId();
+        var host = new FirebaseSessionSync("https://database.example.test", id, key, store, "host", "campaign");
+        var player = FirebaseSessionSync.fromToken(host.token());
+        host.push("{\"campaign\":\"test\"}");
+        store.put(id + "/projector", "old unsafe frame");
+        var blocked = assertThrows(FirebaseSessionSync.SyncException.class, () -> host.publishProjector(new byte[] {1}));
+        assertEquals(FirebaseSessionSync.PROJECTOR_DISABLED, blocked.getMessage());
+        assertEquals("old unsafe frame", store.get(id + "/projector").asText());
+        assertEquals(FirebaseSessionSync.PROJECTOR_DISABLED,
+            assertThrows(FirebaseSessionSync.SyncException.class, player::pullProjector).getMessage());
+        assertThrows(FirebaseSessionSync.SyncException.class, () -> player.publishProjector(new byte[] {1}));
+        assertThrows(FirebaseSessionSync.SyncException.class, player::clearProjector);
+        host.clearProjector();
+        assertNull(store.get(id + "/projector"));
+    }
+
+    @Test
+    public void localProjectorClearsStaleFramesAndNeverPublishes() throws Exception {
+        var ready = new java.util.concurrent.CountDownLatch(1);
+        try {
+            javafx.application.Platform.startup(() -> {
+                javafx.application.Platform.setImplicitExit(false);
+                ready.countDown();
+            });
+        } catch (IllegalStateException alreadyRunning) {
+            javafx.application.Platform.runLater(ready::countDown);
+        }
+        assertTrue(ready.await(20, java.util.concurrent.TimeUnit.SECONDS));
+        var store = new LocalCloudStore();
+        String id = FirebaseSessionSync.generateSessionId(), key = FirebaseSessionSync.generateSessionId();
+        var host = new FirebaseSessionSync("https://database.example.test", id, key, store, "host", "campaign");
+        host.push("{}");
+        store.put(id + "/projector", "old unsafe frame");
+        var error = new java.util.concurrent.atomic.AtomicReference<String>();
+        var window = new com.dnd.ui.scenes.ProjectorWindow(temp.getRoot().toPath(), () -> host,
+            error::set);
+        var opened = new java.util.concurrent.CountDownLatch(1);
+        javafx.application.Platform.runLater(() -> {
+            window.update(new com.dnd.model.world.map.GameMap("map", "Private name", 10, 10),
+                new com.dnd.ui.MapRenderer.Decorations());
+            window.show(null);
+            opened.countDown();
+        });
+        assertTrue(opened.await(20, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+            while (store.get(id + "/projector") != null && System.nanoTime() < deadline) Thread.sleep(50);
+            assertNull(store.get(id + "/projector"));
+            Thread.sleep(3500);
+            assertNull(store.get(id + "/projector"));
+            assertNull(error.get());
+            store.put(id + "/projector", "another unsafe frame");
+        } finally {
+            var closed = new java.util.concurrent.CountDownLatch(1);
+            javafx.application.Platform.runLater(() -> { window.close(); closed.countDown(); });
+            assertTrue(closed.await(20, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+        while (store.get(id + "/projector") != null && System.nanoTime() < deadline) Thread.sleep(50);
+        assertNull(store.get(id + "/projector"));
+        assertNull(error.get());
+    }
+
+    @Test
     public void accountFreeTokenGuestsNeedCharacterPasswordAndShareTheHostsConversations() throws Exception {
         var campaign = temp.newFolder("guest-campaign").toPath();
         var repos = new CampaignRepositories(campaign);

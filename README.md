@@ -120,8 +120,9 @@ fight.
 7. **Run a battle.** Double-click the map link in your notes (or open **Maps** in
    Worldbuilding, then **View Map → Run Battle**). Add tokens, click **Roll Initiative**, and use
    **Next Turn** to step through the fight.
-8. **Invite your players.** Click **👥 Members** and share the **join code**. Accept each player
-   when their application arrives.
+8. **Invite your players.** In Campaign Selection, select the campaign and click **Invite to campaign**.
+   Enter the recipient's account code. You can also share the campaign join code from **Manage members**
+   and approve applications there. Only the owner can invite a GM or transfer ownership to another GM.
 
 ---
 
@@ -129,9 +130,10 @@ fight.
 
 1. **Create an account** and log in (see [Accounts and sign-in](#7-accounts-and-sign-in)).
 2. Click **Player**. The **My Campaigns** screen opens.
-3. Under **Join a Campaign**, type the join code your GM gave you (for example `K7QM2X`) and
-   click **Apply**. The campaign appears under *Waiting for a GM to accept you*.
-4. Once the GM accepts you, the campaign is listed with your role. When the GM is running a live
+3. Open **Join Campaign** and share your account code with the GM. Accept their invitation in
+   **My Campaigns**. If the GM gave you a campaign join code instead, use **Apply with campaign code**
+   and wait for approval.
+4. Once you join, the campaign is listed with your role. When the GM is running a live
    session, click **Join Live Session**.
 5. Choose your character and click **Play This Character**. If the GM protected it with a
    password, enter that first.
@@ -155,10 +157,11 @@ as part of a role switch. Pending actions must finish first.
 
 The switch closes secondary windows through their normal close requests, preserving
 save/discard/cancel prompts. If a window refuses to close, you remain a GM. After a
-successful switch, private-file keys lock, campaign/character/map selections clear, and
+successful switch, Player Mode cannot use private-file keys, campaign/character/map selections clear, and
 GM routes and stale GM previews are blocked. The player screens display a **Player Mode**
 banner. Join your co-GM's hosted session normally; this uses the player-safe snapshot,
-not the old GM campaign folder.
+not the old GM campaign folder. Link your character to your account under **Members → Characters**
+before switching, and make sure the hosting GM has the updated campaign roster. This does not change your campaign role.
 
 Use **Choose role → Game Master** to return, then open a campaign through the normal GM
 membership checks. Private files must be unlocked again and their owners' grants still
@@ -190,7 +193,9 @@ clear the operating-system clipboard, or restrict access to files outside the ap
 Everyone needs an account. One account works for both GM and player roles.
 
 - **Log in** with your email and password. Username login also works after this device has
-  remembered the account's email.
+  remembered the account's email. Press **Enter** to submit the login form.
+- On Windows, select **Remember credentials** to fill in your login and password next time.
+  The saved credentials are encrypted for your Windows account. Uncheck the box to remove them.
 - **Create an account** needs a username, an email address and a password of at least 6
   characters.
 - **Verify your email.** Online accounts require Firebase's emailed verification link.
@@ -263,10 +268,24 @@ repository.
 
 After that, syncing is automatic. The latest changes are downloaded when you open the campaign,
 and your changes are uploaded while you play, when you leave the campaign and when you close
-Almerion. The badge in the GM screen shows **Synced**, **Syncing…**, **Offline – will retry**
+Almerion. A campaign with sync enabled closes without contacting GitHub if its saved files and
+local commit already match the last known GitHub revision. Otherwise, closing requires a successful
+sync, including when switching to Player Mode or restarting for an update. The close dialog shows
+the current sync step and a progress bar, using a percentage only when Git reports one. After two
+minutes the dialog stops waiting and keeps the campaign open; sync may still be running in the background.
+If GitHub is offline or reports a conflict, use **GitHub Sync** to resolve it, then try closing again. Forced termination or
+power loss cannot wait for a sync. The badge in the GM screen shows **Synced**, **Syncing…**, **Offline – will retry**
 (nothing is lost; it uploads when you are back online) or **Conflict**.
-While a battle map is open, changes are uploaded every 10 minutes instead of every 90 seconds,
-so the fight stays smooth. The normal pace resumes when the battle closes.
+GitHub sync is paused while a map editor or battle window is open, or an unsaved map draft is
+retained. Save the map and leave the editor or close the battle before syncing. For a synced
+campaign, leave the map editor before closing the campaign.
+
+Campaign opening still fetches current GitHub revisions before loading files. An
+unchanged repository or a clean fast-forward avoids unnecessary catalogue merges
+and a second network request to push an already-current branch. Automatic safety
+backups still include every local campaign file; already-compressed media bypasses
+recompression. A new download applies byte-preserving Git settings before checkout,
+avoiding artificial line-ending edits on Windows.
 
 **Conflicts:** independent catalogue entries and nested object fields merge automatically,
 including edits to different characters or different fields of the same character. Entries
@@ -300,8 +319,12 @@ To stop syncing a campaign, use **Sync with GitHub… → Stop Syncing**. **Unli
 GitHub sign-in from this computer. Your sign-in is stored only on this computer (encrypted for
 your Windows user) and is never put into a campaign folder.
 
-**Large music, images and other files:** files larger than **100 MiB** stay in your campaign
-folder but are excluded before Git staging/upload. A small checksummed manifest syncs instead.
+**File size limit:** Almerion accepts up to **100 MiB per file** when adding campaign assets,
+regardless of file type. This also applies to audio downloaded from links.
+
+**Existing oversized files:** files larger than **100 MiB** already on disk (including those
+restored from a complete campaign export) stay in your campaign folder but are excluded before
+Git staging/upload. A small checksummed manifest syncs instead.
 After syncing, Almerion lists files that were not uploaded, or are missing/different on this
 device. Choose **Ignore and Continue** to leave them alone, or **Copy Files to Folder…** to
 create one new transfer folder in a location you choose (Desktop by default). Keep that folder's
@@ -491,6 +514,32 @@ costs no choice and describes starting class features, hit die, saves and starti
 Existing automatic class/subclass features continue unchanged;
 tree branches are additional specialisations, not replacements for the legacy subclass.
 
+### Player level-up requests
+
+Players can choose **Level up** from their hosted mobile sheet or desktop player home
+while connected to a hosting GM. At standard D&D Ability Score Improvement levels they
+allocate **two ability points** (+2 to one score or +1 to two), capped at **20**.
+Fighters also receive these points at levels 6 and 14; rogues at level 10.
+Other levels grant no ability points. If every score is capped, only the points that
+can actually fit are offered.
+
+Next, choose one eligible upgrade from the campaign's real class tree, read its full
+rewards and spell descriptions, and select any required predefined spell alternatives.
+**Send to GM** saves a pending proposal, without changing the character or spending XP.
+The GM's **Level-up requests** badge appears on the GM menu and session editor; the same
+inbox is available from **Notifications**. The GM can review and edit ability allocation,
+tree choice and spell alternatives, then accept or decline.
+
+Declining preserves XP and all character values. Acceptance applies one level and one
+tree upgrade, including normal HP/resource/slot progression; it does not grant a full
+heal or rest. Constitution ability-point improvements include retroactive HP.
+Manually entered skill bonuses remain GM-managed. The campaign's existing
+**100 XP, reset to zero on level-up** rule still applies. Requests survive restarts;
+players see their three most recent decisions. Stale character/tree proposals must be
+declined and resubmitted. If delivery is uncertain, use **Retry pending action** or
+**Check request status** before submitting again. Desktop players need an updated app;
+mobile players receive the new interface directly from the updated host.
+
 Renaming or deleting a tree node does not refund choices or remove rewards already earned:
 each unlock saves its original reward and description on the character. Close battle windows
 before editing trees or applying unlocks. Players can inspect the tree from their profile;
@@ -554,8 +603,11 @@ Besides weapons, armour and potions, items can be a **Blueprint**, **Device**, *
 ### Hover cards
 
 Hover a spell or item almost anywhere to see a card with its full description, sized to
-fit. This works in character sheets, Manage Players, the wizard, pickers and battle maps, and on
-spell or item names written in your session notes.
+fit. In the battle map's token details, click its portrait to open an image-only full-screen
+window for players. Press **Esc** to return to the battle. Cropping works in character sheets,
+Manage Players, the wizard, pickers and battle maps, and on
+spell or item names written in your session notes. In the GM character editor, hover over a saved
+selection or its info icon to read its description without opening the picker.
 
 ---
 
@@ -572,9 +624,13 @@ Open it with **📜 Open Storyline**.
 
 ### Private session files and access requests
 
-**New File** creates an encrypted session owned by the GM creating it. Enable **Unlock
-private files** with your verified account password first, and save the recovery key outside
-the campaign/GitHub. The same account password unlocks your keys on a second device; after
+**New File** creates an encrypted session owned by the GM creating it. Other current campaign
+GMs with verified private-file keys get **Read** and **Write** automatically. If some GMs
+aren't ready, Almerion creates the file and lists who still needs access. If you're offline,
+the file starts with access for you only. Use **Manage access** to add the other GMs later.
+These grants do not sync the file itself. Keys load when
+you sign in to a verified account. On first setup, save the recovery key outside the
+campaign/GitHub. The same login unlocks your keys on a second device; after
 a password reset, use the recovery key. Losing both your keys and recovery key can make
 private files unrecoverable. This requires administrator-deployed private Firebase rules
 (see [DEVELOPER.md](DEVELOPER.md)); shared session tokens cannot unlock private files.
@@ -584,14 +640,18 @@ unlock again. This registers/verifies the same email with Firebase, not another 
 profile. If Firebase already has that email with another password, use its password or
 the normal password-reset flow; do not create a duplicate profile.
 
-Existing files remain shared. Select one and use **Session-file access** to explicitly
-encrypt it and become its owner. Only that owner can grant other campaign GMs read/edit
-access, change access, move, or delete the file. The campaign author has no automatic
+Existing shared files remain shared. Select one and use **Manage access** to explicitly
+encrypt it and become its owner. Under **Manage access**, check **Read** to let another
+GM open the note without changing it, or check **Read** and **Write** to let them edit.
+Check **Owner** to also let that GM change grants, move, or delete the file. You can have
+more than one owner or hand off ownership, but at least one must remain. The campaign author has no automatic
 override. Other GMs must enable their own private-file account before being selected;
-verify their displayed email with them before granting access.
+verify their displayed email with them before granting access. Existing grants remain
+read/write unless changed. All GMs opening a file that has used read-only grants or
+changed ownership need a version of Almerion that supports those permissions.
 
 A denied GM can request access through the same panel, or by opening the private file.
-The owner receives a request in **Notifications** in Storyline and the GM panel. Use
+The owner receives a request in **Notifications** in the GM panel. Use
 **Refresh**, review the verified recipient email, and approve or deny. Approval updates
 the local encrypted file: the owner must sync it, then the requester must sync to receive
 the grant. Requests and responses persist online while the app is closed.
@@ -600,21 +660,51 @@ Text and the session encounter roster are encrypted together. Sync/import/export
 ciphertext, not decrypted session text. File names, folder placement, owner IDs, and grant
 IDs are not concealed. Encryption cannot erase previously synced plaintext Git history,
 old exports, or copies already read. Revoking access rotates the file key for future
-versions; it cannot revoke old copies. Explicit **Player View**, clipboard sharing, global
+versions; it cannot revoke old copies. Clipboard sharing, global
 catalogue changes, and the campaign-wide **Notes** scratchpad are still shared actions.
 Chat and mobile/token-player notifications are the next implementation stage.
+
+### GM character notes
+
+Open a saved character and select **GM character note**. These notes are encrypted separately
+from character sheets; they are not included in player snapshots, hosted sheets, or PDFs.
+The note window is resizable, and the text wraps to fit its current width.
+Every campaign GM must first sign in online and finish private-key setup. Save a note online to encrypt it
+for the current GM roster, then sync the campaign. When a GM joins or is removed, an existing
+GM must reopen and save each note online and sync it to refresh its access. Previously obtained
+copies cannot be revoked. A note last signed by a removed GM requires administrator review
+before recovery; arrange a current GM's save before removing the author.
+
+After online setup and a successful sync, notes can be read offline with the account password.
+Saving requires a fresh online membership check. If a note changes while it is open, saving is
+refused rather than overwriting the newer copy; preserve your text and reopen the note.
+
+### GM lore book
+
+Open **GM lore book** from the GM panel to organize and search sections and articles. New books
+are shared among GMs by default and require no private-file keys. Shared books are not encrypted
+on disk, but neither shared nor private books are included in player snapshots or sheets.
+Choose **Make private** to encrypt the book. Owners can use **Manage access** to give other
+campaign GMs **Read**, **Write**, or **Owner** access, just like a private session file.
+Private access requires private-file keys. Saving access changes returns you to the campaign.
+Use **GitHub Sync**, then have the other GM sync to receive the updated book.
+
+Existing encrypted books stay private. A GM who can already open the old book can choose
+**Upgrade private access**, then use **Manage access** to add GMs who could not open it.
+Existing grants to current GMs are kept as **Write**. Older app versions cannot open the new
+format. Changing privacy cannot erase earlier Git history, exports, or local copies.
 
 ### The session editor
 
 Double-click a file to open it. The editor fills the window.
 
-With your private-file keys unlocked, **Recovery & Autosave** saves an encrypted draft
+When your private-file keys are available, the editor saves an encrypted draft
 after a two-second typing pause, or every ten seconds during continuous editing. Drafts
 are account-only copies under the device's `data/auth/storyline-drafts`, outside campaign
 folders, GitHub sync, campaign archives, and hosted snapshots. Other GMs granted the
 original file cannot decrypt your drafts. No draft is uploaded or copied to another device.
 
-After a crash, reopen the same session file with the same account and unlock its keys.
+After a crash, sign in with the same account, reopen the session file, and select **Recover unsaved edits**.
 Review the recovery preview alongside the current text before choosing **Recover into
 editor**. A changed-source warning prompts review; recovery never writes the session file
 automatically. Normal Save still rejects an externally changed file or permissions.
@@ -625,8 +715,8 @@ Other recovery copies remain until explicitly deleted. Drafts are keyed to the o
 absolute file path, so moving a campaign/file does not relocate its recovery copies.
 
 If account keys are locked or unavailable, ordinary editing still works and the editor
-clearly shows **Encrypted autosave is off**. Use **Recovery & Autosave** to enable/unlock
-keys, or save manually. Initial key setup/unlock currently requires verified online access;
+clearly shows **Encrypted autosave is off**. Sign in online to load your keys, or save manually.
+Initial key setup currently requires verified online access;
 already-unlocked keys can save drafts offline. Keep the independent account recovery key:
 encrypted drafts cannot recover lost encryption keys, and an abrupt crash can still lose
 the edits made since the last completed draft.
@@ -634,8 +724,9 @@ the edits made since the last completed draft.
 ### Local restore points
 
 Open **Restore points** from the GM menu or campaign selection. Almerion keeps the latest
-20 points per campaign on this device under `data/auth/restore-points`, outside campaign
-folders and GitHub sync. Renaming a campaign keeps its history. Use **Create restore point**
+three points per campaign on this device under `data/auth/restore-points`, outside campaign
+folders and GitHub sync. On startup, the app also trims older local restore points left by
+previous versions, without creating a new backup. Renaming a campaign keeps its history. Use **Create restore point**
 for a manual snapshot; automatic snapshots precede campaign imports, incoming GitHub
 merges, catalogue/storyline deletion, whole-campaign deletion, and app update downloads.
 If a required snapshot fails, the operation stops before changing the campaign.
@@ -644,7 +735,7 @@ Snapshots contain the files available locally, not missing manual-transfer asset
 are not a substitute for complete exports or an off-device backup. Compare saved/current
 text, select files, then **Restore selected files**. Other current files remain unchanged.
 Storyline files also restore their encounter rosters. Existing campaigns get a safety
-point before restoration, subject to the same 20-point retention.
+point before restoration, subject to the same three-point retention.
 
 Only current campaign GMs may use its history. After online registration is deleted,
 only points explicitly captured with your account identity (including campaign deletion)
@@ -660,18 +751,32 @@ recovered by its original owner, as a fresh owner-only encrypted file.
 ### Local action history
 
 Open **Action history** from the GM menu after closing editors and maps through their
-normal save prompts. The latest **500 saved mechanical actions per campaign** remain
+normal save prompts. The latest **500 mechanical action records per campaign** remain
 on the original device under `data/auth/action-history`, outside campaign exports and
 GitHub sync. This is a saved-change journal: one save can group multiple changes,
 particularly NPC/monster/beast battle changes. Player-character battle changes use the
 character sheet as their authority.
+
+Use **GitHub Sync** beside **Undo** and **Redo** on GM campaign screens to open the
+current campaign's sync controls. In the session editor, **GitHub Sync** is in the bottom bar
+next to **Close**. Save any open edits first; sync works with files on disk.
+Both buttons have a tracker that shows the current sync phase and Git's task percentage
+when available. **No progress reported** means no update has arrived for 30 seconds;
+the operation may still be working, especially while creating a restore point.
 
 Compare **Before action** and **After action**, then **Undo selected action**. Damage,
 healing, resources, character inventory, effects and mechanical GM corrections are recorded.
 Every recorded field must still match its after-value; otherwise nothing is undone.
 Unrelated newer fields survive, and undo itself creates a correction record. Current
 campaign GM membership is required. Entity creation/deletion and whole-file recovery
-belong to restore points, not action undo. Rabbit's in-world rewind is separate.
+belong to restore points, not action undo.
+
+The **bottom-left undo and redo arrows**, beside the report strip, work on the latest
+available saved action. Undo/redo can be repeated, survive app restart, and reload the
+current screen after restoring values. A new mechanical save clears the redo branch;
+narrative-only edits do not. Editors and maps must close through their normal prompts
+first; pending operations block history changes. Controls are disabled without a GM
+campaign context and inside modal editors. They do not undo unsaved text.
 
 Storyline text, explicit notes, passwords and chat are excluded. Private encounter
 deltas are encrypted; preview and undo require current access and matching private-file
@@ -701,6 +806,17 @@ reports that the data was already saved.
 | **Timer** | Counts up, or down from a set number of minutes |
 | **Save** / **Save & Close** | Saves the file (also **Ctrl+S**) |
 
+Countdowns started while hosting on LAN appear on player sheets, from either the session editor or
+battle map. With the GM's **Sound** switch on, the GM hears short digital watch-style beeps in
+the last ten seconds and a double beep at zero. LAN players can hear the same countdown tones
+by tapping **Enable session sounds** on their own device.
+
+Once the GM starts initiative, desktop Player Mode and the LAN browser sheet show
+**My turn in … turns** or **Your turn!**. LAN players who enable session sounds hear a chime
+when their turn begins while the sheet is connected. Closing the Battle Map hides the live
+indicator but saves the current combatant and round; reopening resumes them. **End initiative**
+clears the saved position. In LAN chat, open **Direct messages** and tap a player to message them.
+
 ### Manage Players
 
 This panel runs the session from inside your notes:
@@ -712,7 +828,8 @@ This panel runs the session from inside your notes:
   **+ Add Item** and **+ Add Effect** open a searchable list. **✚ New item...** creates a new
   item and gives it at once.
 - **★ XP** (or **Award XP** in the toolbar) gives experience to the whole party or the ticked
-  players.
+  players. To award just one character, use **Award XP** in **Progression & Rest** on their
+  GM sheet or in Manage Players. In battle, look under **Level & XP** above **Stats**.
 
 ---
 
@@ -745,13 +862,49 @@ in the text file. World-map pins and map pickers also use the location name.
 
 Open **Maps** in Worldbuilding and click **View / Edit**.
 
+The editor and an open battle for the same map share one live draft. Saving in either window,
+including the battle's automatic save on close or before opening a linked map, saves the entire
+draft, including unsaved editor changes. Leaving the editor retains its unsaved draft in memory
+for reopening; save it before closing the campaign or using action history. Drafts are not
+recovery files and do not survive a crash or forced exit.
+
+Other in-app map writes (except **Save Copy...**), campaign imports, restores and GitHub sync
+are blocked while a live map or retained draft is open. If another program changes or removes the saved map, editing and
+saving stop without replacing that change; the draft remains in memory. Restore the original
+saved map before resuming and saving, and preserve the external version separately. The conflict
+dialog can export a separate JSON recovery copy; it will not overwrite an existing file.
+Keep that GM-only copy private. If all windows are closed during a conflict, the draft cannot be
+reopened until the original saved map is restored. The guard
+does not lock out other programs or older Almerion instances, and cannot guarantee against
+an external write racing the final file replacement. Close those programs while editing.
+Each interaction still reads and scans the complete catalogue on the UI thread, but builds a
+JSON tree only for the open map. Large catalogues or large maps can still cause drag latency;
+non-UTF-8 catalogues use the full-tree check.
+Battle rewind still restores its recorded creatures and removes later additions, including token
+edits made in the editor; its confirmation explains this before proceeding.
+
 - **Map Objects (layers & drawings):** add image layers (**+ Add Layer**), reorder them
   (**↑ Forward** / **↓ Back**), and **Group Selected** / **Ungroup** them.
 - **Draw & Paint:** shapes and painted areas.
 - **Tokens:** place creatures, or **Remove Selected Token**.
 - Mark cells as impassable (walls, furniture, deep water). They show as black.
+- **Sight Classification:** select this GM setup tool, choose **Unclassified**,
+  **Transparent**, or **Opaque**, then click or drag over cells. The temporary
+  overlay marks them `?`, `T`, or `O`. Unclassified cells block sight and remain
+  hidden in the visibility calculation; classification is independent of
+  passability. This does not enable player fog or hide the projector map.
+- For a placed player token, use **Select/Move**, enable **Character sight**,
+  set its range, then use **Character Sight Overrides** to paint reveal or hide
+  cells, or return them to automatic sight. Save the map to keep these settings.
+  **Preview calculated sight** darkens cells outside that token's calculated
+  view for the GM; it does not hide data or share a player-safe map.
+  Overrides persist until cleared, disabled or the token is removed; review
+  them before each scene. They do not yet create a player view.
 - **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
+- If another process changed the same saved map, saving is refused. Keep the editor
+  open and use **Save Copy...** to preserve your edits as a separate GM map;
+  review both maps and reapply changes as needed. This is not an automatic merge.
 
 ### World maps
 
@@ -802,6 +955,11 @@ Open it from a map link in your notes, or with **Run Battle**.
   As GM, select a token and right-click any empty square to relocate it, ignoring movement
   range and terrain without spending its movement. Drag the divider beside the left panel
   to resize the turn order and character details.
+- **Defeat rewards:** Set a token's **Finisher XP** and optional **Shared XP**. These are separate
+  from a character's own XP. Rewards are paid once per token, after it dies, not when it reaches
+  0 HP. If the battle map cannot identify a finishing character, the GM chooses one. Each distinct
+  player character on the map receives the same whole-number share, rounded down, and the
+  finisher also receives the Finisher XP. A postponed award can be resolved from the dead token.
 - **Active effects:** every creature's details have **Add Effect...**, even when no effects
   are active. Choose a Worldbuilding effect and set its duration, damage and healing per round.
   **Remove** ends an active effect immediately; changes also update linked character sheets.
@@ -830,8 +988,11 @@ Open it from a map link in your notes, or with **Run Battle**.
   against the target's AC and adds the bonus damage.
 - **Rests:** **Short Rest** and **Long Rest** restore the party's features and resources.
 - **Terrain:** paint difficult ground, water or climbable areas. **Walls** toggles showing them.
-- **📽 Projector:** opens a clean copy of the map, without GM panels or health bars, for a
-  second screen. **Esc** closes it.
+- **📽 Projector:** opens the **entire map without fog of war** on a local second screen,
+  after a confirmation warning. Hidden areas and tokens are visible. Selecting a player
+  character shows their blue remaining movement grid; selecting a monster or NPC does not.
+  Online map sharing is disabled until individual fog-of-war views are available. **Esc**
+  closes the projector.
 - **⚔ Combat Music** and **Map Music:** see [Music](#14-music-and-sound).
 
 ---
@@ -872,7 +1033,8 @@ editor.
 ## 15. Hosting a session
 
 Click **📡 Host Session** in the GM menu. There are two ways to share the game; you can use
-either or both at once.
+either or both at once. **Manage members** on this screen lets you invite by account code or
+manage existing campaign members. Membership stays in place after hosting ends.
 
 Players only ever receive what belongs to them: their character, the party, and the items,
 spells and effects they actually have. Monsters, NPCs, maps, places, books, other GMs' notes
@@ -885,8 +1047,9 @@ Best when everyone sits at the same table. Players need no account and no app.
 1. Give each character a password. The Host Session screen lists every character with a
    **Set password** / **Change password** button. Characters without a password can't be
    opened.
-2. Click **Start local session**. The screen shows one or more addresses such as
-   `http://192.168.1.20:8765`. Use **Copy** and send one to your players.
+2. Click **Start local session**. Under the adapter connected to your players' network, use
+   **Copy** to share its link, such as `http://192.168.1.20:8765`. If you change networks,
+   click **Refresh network links**.
 3. Players open the address on any phone, tablet or computer on the **same network**, choose
    their character and enter its password.
 4. The sheet is view only. Whenever you change something in the app (damage, spell slots, XP,
@@ -894,10 +1057,12 @@ Best when everyone sits at the same table. Players need no account and no app.
 5. Click **Stop local session** when you're done. Closing the app or switching campaigns stops
    it as well.
 
-If players can't connect, allow Almerion through the Windows firewall for **private networks**
-(Windows asks the first time you start a local session), and make sure everyone is on the same
-Wi-Fi rather than a guest network. After five wrong passwords a device is locked out for a
-minute.
+If players can't connect, use **Open host preview** to check whether the sheet loads on the
+host computer. A working preview does not prove that other devices can connect. Check that
+everyone is on the same trusted network (not isolated guest Wi-Fi or a VPN), and allow Almerion
+through Windows Firewall for **private networks**. If the browser upgrades the link to HTTPS,
+re-enter the full `http://` address. LAN hosting does not serve HTTPS. After five wrong
+passwords a device is locked out for a minute.
 
 ### Over the internet (players use the app)
 
@@ -909,9 +1074,17 @@ The data is AES-256 encrypted.
    **Over the internet**. A strong random encryption key is generated automatically.
 2. Members can now click **Join Live Session**. You can also give the **Player Token** to
    someone who needs to join by token.
-3. The campaign is pushed automatically each time you return to the GM menu. **Push State Now**
-   sends it immediately.
+3. Saved changes to the character roster are sent automatically during play. Desktop Player Mode
+   shows the latest HP, mana, spell slots or energy charges, and active effects without rejoining.
+   **Push State Now** still sends the full player-visible update immediately.
 4. Click **Stop internet session** when you're done.
+
+For a new player who already has a character, have them verify their account and accept the
+campaign invitation under **Player → My Campaigns**. On the GM's local campaign, open
+**Members → Characters** beside the account and select its existing sheet. This works for
+any campaign member, including co-GMs and the campaign owner, without changing their role.
+The next **Join Live Session** opens it directly when exactly one character is linked.
+Players with multiple linked characters choose which one to play.
 
 Only the verified host can write or delete the shared snapshot; the player token is read only
 for campaign state. Guest chat has its own limited mailbox access, not host permissions.
@@ -928,11 +1101,16 @@ campaign membership; do not create a replacement campaign.
 
 ### Private and group session chat
 
-Open **Session chat** from the GM menu, Notifications, your desktop character home, or
-your hosted browser sheet. Choose recipients under **New conversation**, optionally name
-the conversation, then send messages. Groups keep their original members; create another
-conversation to change the audience. The badge counts unread messages; opening a
+Open **Session chat** from the GM menu, battle map, Notifications, your desktop character home, or
+your hosted browser sheet. Chat uses the host's signed-in username and the username assigned to
+each character, falling back to the character name when no account is assigned.
+In desktop chat, click a name under **Direct messages** to open a one-to-one chat. For a group,
+choose recipients under **New conversation**, optionally name
+the conversation, then send messages. Opening a conversation with the same members reuses it;
+choose different members to change the audience. The badge counts unread messages; opening a
 conversation marks it read.
+On the hosted browser sheet, group members can rename their group and players can delete their own
+messages. The host can moderate any conversation from desktop chat.
 
 **The current hosting GM can read every conversation, including player-only private and
 group chats.** This is disclosed in every chat panel. Monitoring does not let the GM send
@@ -1062,6 +1240,7 @@ charge type:
 
 | Where | Keys | Action |
 |---|---|---|
+| Text fields | **Ctrl+C** / **Ctrl+V** | Copy the selection / paste, including with a Georgian keyboard layout. Read-only fields allow copying; password fields retain their native secure behavior. |
 | Session editor | **Ctrl+S** | Save |
 | Session editor | **Ctrl+F** | Find; **Enter** / **Shift+Enter** go to the next / previous match, **Esc** closes |
 | Search pickers | Type, then **Enter** | Pick the first match; **↓** moves into the list |
@@ -1103,8 +1282,8 @@ To open it, press **Win+R**, type `%APPDATA%\Almerion` and press Enter.
   holds imported audio, and `music\cache\` holds downloaded audio, which can be deleted safely
   (it downloads again when needed).
 
-Membership, join codes and accounts are stored online. Campaign content stays on the GM's
-computer, so back it up.
+Membership, invitations, join codes and accounts are stored online. Invitations do not require a GitHub
+account, but membership alone does not download the GM campaign files. Back up your local files.
 
 ---
 
@@ -1118,17 +1297,16 @@ only after confirming no other Git operation is running. Almerion backs up the l
 the campaign's `.git\almerion-lock-backups` folder and retries; it does not delete your
 campaign files. Never remove a lock just because it is old.
 
-The small **🐞** button is available on app screens and dialogs. Choose **Bug** or
-**Suggestion**, describe the issue, and review the automatically captured app screenshot.
-Uncheck **Include screenshot** to leave it out. Nothing is sent until you click **Send**.
-The recipient defaults to the configured password-recovery sender address and can be edited.
-SMTP credentials are never included in the report. If SMTP is unavailable, **Save email
-draft…** writes an `.eml` file with the optional screenshot attached; open it in a compatible
-email application and send it there.
+The small **🐞** button emails bug reports and suggestions to **almerion.d20@gmail.com**.
+Choose **Configure email** in the report window to set up your own outgoing email account.
+For Gmail use `smtp.gmail.com`, port `587` or `465`, and a Google App Password (requires
+2-Step Verification). **Test and save** sends a test to your own address; return to your
+report and click **Send**. Screenshots are optional and off by default. If sending fails,
+the form stays open so you can correct the settings or retry.
 
 | Problem | What to do |
 |---|---|
-| **No verification or reset email** | Check spam and the Firebase email/password setup. Online verification/reset uses emailed links, never an on-screen bypass. SMTP **Test email settings** applies only to local-code accounts and outgoing app reports. |
+| **No verification or reset email** | Check spam and the Firebase email/password setup. Online verification/reset uses emailed links, never an on-screen bypass. SMTP applies to local-code accounts and outgoing app reports. |
 | **"You aren't part of ..."** | You aren't a member yet. Apply with the join code and wait for a GM to accept you. |
 | **A campaign I created is missing from my list** | Look under *On this device, not registered to anyone* and click **Claim**. If it's under *Yours, but not on this device*, its files are on another computer. |
 | **"Offline - showing the campaign list saved from your last connection."** | You aren't connected. Local campaigns still open; joining and members need the internet. |
@@ -1138,7 +1316,7 @@ email application and send it there.
 | **An OGG or FLAC file won't add** | Convert it to MP3 or M4A first. |
 | **The update failed** | The app tries again next start. You can also install the latest `.exe` from the [releases page](https://github.com/irakli-2003/Almerion/releases/latest). |
 | **SmartScreen blocks the installer** | Click **More info → Run anyway**. |
-| **The projector shows on the wrong screen** | Drag the *Battle Map - Players* window to the second screen and maximise it. |
+| **The projector shows on the wrong screen** | Drag the *Battle Map - Full Map (No Fog of War)* window to the second screen and maximise it. |
 | **A field shows `(missing)`** | The entry it pointed to was deleted. Pick a new one or leave it. |
 
 ---

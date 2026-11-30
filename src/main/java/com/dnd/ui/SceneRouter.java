@@ -1,20 +1,49 @@
 package com.dnd.ui;
 
 import com.dnd.cli.core.CliSession;
+import com.dnd.sync.CampaignRepo;
+import com.dnd.sync.CampaignSyncService;
 import com.dnd.ui.scenes.*;
 import com.dnd.ui.scenes.player.*;
+import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonType;
 import javafx.stage.Stage;
 
-import java.util.Map;
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 public class SceneRouter {
     private final UiSession uiSession;
     private final Stage stage;
+    private final Predicate<Path> syncEnabled;
+    private final Function<Path, CompletableFuture<CampaignRepo.Result>> sync;
+    private final long closeWaitMillis;
+    private CompletableFuture<CampaignRepo.Result> closeSync;
+    private SceneType currentType;
+    private boolean leaving;
 
     public SceneRouter(UiSession uiSession, Stage stage) {
+        this(uiSession, stage, CampaignRepo::isSynced, CampaignSyncService.shared()::syncBeforeClose);
+    }
+
+    SceneRouter(UiSession uiSession, Stage stage, Predicate<Path> syncEnabled,
+                Function<Path, CompletableFuture<CampaignRepo.Result>> sync) {
+        this(uiSession, stage, syncEnabled, sync, TimeUnit.MINUTES.toMillis(2));
+    }
+
+    SceneRouter(UiSession uiSession, Stage stage, Predicate<Path> syncEnabled,
+                Function<Path, CompletableFuture<CampaignRepo.Result>> sync, long closeWaitMillis) {
         this.uiSession = uiSession;
         this.stage = stage;
+        this.syncEnabled = syncEnabled;
+        this.sync = sync;
+        this.closeWaitMillis = closeWaitMillis;
     }
 
     /** Scenes reachable without being logged in - everything else redirects to LOGIN. */
@@ -24,17 +53,27 @@ public class SceneRouter {
     }
 
     public void goTo(SceneType type) {
+        if (leaving) return;
         if (!isPublic(type) && !uiSession.isLoggedIn()) {
             type = SceneType.LOGIN;
         }
         if (!uiSession.isDm() && gmOnly(type)) type = SceneType.PLAYER_ONLINE_SESSION;
+        SceneType target = type;
+        if (isCampaignOpen() && !campaignScene(target)) {
+            leaveCampaign(() -> show(target));
+        } else {
+            show(target);
+        }
+    }
+
+    private void show(SceneType type) {
         if (type == SceneType.DM_MENU) {
             autoPush();
             if (uiSession.campaignRoot() != null) {
                 com.dnd.sync.CampaignSyncService.shared().opened(uiSession.campaignRoot());
             }
         } else if (type == SceneType.CAMPAIGN_SELECTION || type == SceneType.LANDING || type == SceneType.LOGIN) {
-            // Leaving the campaign: upload what changed and fetch the other computer's changes.
+            // Stop campaign autosave when leaving the campaign.
             com.dnd.sync.CampaignSyncService.shared().closed();
         }
         // buildScene() can throw (e.g. a data file failed to load) - if that happens with no
@@ -52,7 +91,116 @@ public class SceneRouter {
             alert.showAndWait();
             return;
         }
+        currentType = type;
         stage.setScene(scene);
+    }
+
+    /** Run a navigation, role change or exit only after the linked GM campaign has synced. */
+    public void leaveCampaign(Runnable leave) {
+        if (leaving) return;
+        Path campaign = uiSession.campaignRoot();
+        if (!uiSession.isDm() || !isCampaignOpen() || campaign == null) {
+            leave.run();
+            return;
+        }
+        if (closeSync != null && !closeSync.isDone()) {
+            notice("The previous sync is still running. Wait for it to finish before trying to close again.");
+            return;
+        }
+        boolean needsSync = syncEnabled.test(campaign);
+        leaving = true;
+        boolean ready = false;
+        try {
+            if (uiSession.hasBackgroundActions()) {
+                notice("Wait for pending campaign actions before closing. Then try again.");
+                return;
+            }
+            if ((needsSync || currentType == SceneType.MAP_EDITOR)
+                    && !ReportUi.prepareCampaignClose(stage.getScene())) return;
+            if (!(needsSync ? PlayerModeUi.closeSecondaryWindows(stage) : PlayerModeUi.closeBattleWindows())) return;
+            if (com.dnd.data.LiveMapDrafts.hasDirty(campaign)) {
+                notice("An unsaved map draft is retained. Reopen the map and save it before closing the campaign.");
+                return;
+            }
+            if (needsSync && com.dnd.data.LiveMapDrafts.hasOpen(campaign)) {
+                notice("Leave the map editor before closing this synced campaign.");
+                return;
+            }
+            if (uiSession.hasBackgroundActions()) {
+                notice("Wait for pending campaign actions before closing. Then try again.");
+                return;
+            }
+            ready = true;
+        } finally {
+            if (!ready) leaving = false;
+        }
+        if (!needsSync) {
+            leaving = false;
+            leave.run();
+            return;
+        }
+        Alert progress = syncAlert(Alert.AlertType.INFORMATION, "Syncing saved campaign changes before closing...");
+        var pane = progress.getDialogPane();
+        pane.setContent(new javafx.scene.layout.VBox(10,
+            new javafx.scene.control.Label(pane.getContentText()), new GitHubSyncProgress(campaign)));
+        progress.getDialogPane().lookupButton(ButtonType.OK).setDisable(true);
+        progress.setOnCloseRequest(event -> event.consume());
+        progress.show();
+        try {
+            closeSync = sync.apply(campaign);
+        } catch (RuntimeException failure) {
+            closeSync = CompletableFuture.failedFuture(failure);
+        }
+        // Time out only the UI wait. Interrupting Git could leave an index or merge half-written.
+        closeSync.copy().orTimeout(closeWaitMillis, TimeUnit.MILLISECONDS).whenComplete((result, failure) -> Platform.runLater(() -> {
+            progress.setOnCloseRequest(null);
+            progress.close();
+            if (failure != null || result.outcome() != CampaignRepo.Outcome.SYNCED) {
+                leaving = false;
+                if (failure instanceof TimeoutException) {
+                    notice("Stopped waiting for GitHub sync. The campaign is still open. Sync may still be running in the background.");
+                    return;
+                }
+                notice((failure == null ? result.message() : rootMessage(failure))
+                    + "\n\n" + com.dnd.ui.i18n.UiTranslator.text(
+                        "The campaign is still open. Use GitHub Sync to resolve the problem, then try closing again."));
+                return;
+            }
+            CampaignSyncService.shared().closedAfterSync(campaign);
+            leaving = false;
+            leave.run();
+        }));
+    }
+
+    private void notice(String message) {
+        syncAlert(Alert.AlertType.WARNING, message).show();
+    }
+
+    private Alert syncAlert(Alert.AlertType type, String message) {
+        Alert alert = new Alert(type, message, ButtonType.OK);
+        alert.initOwner(stage);
+        alert.initModality(javafx.stage.Modality.WINDOW_MODAL);
+        alert.setTitle(com.dnd.ui.i18n.UiTranslator.text("GitHub Sync"));
+        alert.setHeaderText(null);
+        var css = SceneRouter.class.getResource("/com/dnd/ui/styles/dnd-theme.css");
+        if (css != null) alert.getDialogPane().getStylesheets().add(css.toExternalForm());
+        alert.setContentText(com.dnd.ui.i18n.UiTranslator.text(message));
+        return alert;
+    }
+
+    public void reload() {
+        if (currentType != null) goTo(currentType);
+    }
+
+    public boolean isCampaignOpen() {
+        return campaignScene(currentType);
+    }
+
+    private static boolean campaignScene(SceneType type) {
+        return type != null && switch (type) {
+            case DM_MENU, DM_ONLINE_SESSION, ENTITY_LIST, ENTITY_DETAIL, MAP_VIEW, MAP_EDITOR, WORLD_MAP, STORYLINE -> true;
+            default -> false;
+        };
     }
 
     static boolean gmOnly(SceneType type) {
@@ -105,7 +253,7 @@ public class SceneRouter {
         // machines and lose the campaign id that membership checks need.
         var context = session.getCampaignContext();
         try {
-            session.getFirebaseSync().push(com.dnd.data.SessionSnapshot.capture(context.getPath(), context.getName()));
+            session.getFirebaseSync().pushCampaign(context.getPath(), context.getName());
         } catch (Exception e) {
             System.err.println("Online session push failed: " + e.getMessage());
         }

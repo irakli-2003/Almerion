@@ -9,6 +9,10 @@ public interface Page {
 
     List<CommandSpec> getCommands();
 
+    default boolean hasUnsavedChanges() {
+        return false;
+    }
+
     default Page getParent() {
         return null;
     }

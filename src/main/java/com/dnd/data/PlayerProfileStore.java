@@ -79,7 +79,9 @@ public class PlayerProfileStore {
         Path target = imagesDir.resolve(fileName);
         try {
             Files.createDirectories(imagesDir);
-            Files.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            CampaignFileLimit.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (CampaignFileLimit.TooLargeException e) {
+            throw new DataAccessException(e.getMessage(), e);
         } catch (IOException e) {
             throw new DataAccessException("Failed to store the portrait at " + target, e);
         }

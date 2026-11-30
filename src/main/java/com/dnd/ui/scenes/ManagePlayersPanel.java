@@ -56,6 +56,13 @@ final class ManagePlayersPanel {
     private Node listPane;
     private Runnable xpToggle = () -> { };
     private int lastXp = 100;
+    /** The player sheet on screen, if any; refreshed when the window regains focus. */
+    private PlayerCharacter shownPlayer;
+    /** {@link #shownPlayer} as last loaded or saved, the base for merging edits made elsewhere. */
+    private String shownPlayerJson;
+    private final javafx.beans.value.ObservableValue<Boolean> windowFocused = root.sceneProperty()
+        .flatMap(javafx.scene.Scene::windowProperty)
+        .flatMap(javafx.stage.Window::focusedProperty);
 
     ManagePlayersPanel(BaseScene owner, CampaignRepositories repos, Path sessionFile, Consumer<String> status) {
         this(owner, repos, sessionFile, status, null);
@@ -73,6 +80,75 @@ final class ManagePlayersPanel {
         root.setPrefWidth(WIDTH);
         root.setMinWidth(WIDTH);
         root.setMaxWidth(WIDTH);
+        windowFocused.addListener((obs, old, focused) -> {
+            if (Boolean.TRUE.equals(focused)) refreshFromStore();
+        });
+    }
+
+    /**
+     * Catches up with sheets changed in another window (a battle map rest, say) so this
+     * panel neither shows nor later saves its older copy.
+     */
+    void refreshFromStore() {
+        try {
+            if (shownPlayer != null) {
+                PlayerCharacter stored = shownPlayer.getId() == null ? null : repos.players().getById(shownPlayer.getId());
+                if (stored != null && !sameSheet(stored, shownPlayer)) showPlayer(stored);
+            } else if (listShowing()) {
+                refreshCards();
+            }
+        } catch (RuntimeException ex) {
+            status.accept("Couldn't refresh the party: " + ex.getMessage());
+        }
+    }
+
+    private static boolean sameSheet(PlayerCharacter a, PlayerCharacter b) {
+        String left = json(a);
+        return left != null && left.equals(json(b));
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper COMPARE = com.dnd.data.JsonMappers.create();
+
+    private static String json(PlayerCharacter pc) {
+        try {
+            return pc == null ? null : COMPARE.writeValueAsString(pc);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Saves the open sheet without undoing what another window stored meanwhile: fields this
+     * panel changed since it loaded the sheet win, every other field takes the stored value
+     * (so giving an item does not bring back HP or feature uses a battle-map rest restored).
+     */
+    private void saveMerged(PlayerCharacter pc) {
+        PlayerCharacter stored = pc.getId() == null ? null : repos.players().getById(pc.getId());
+        String storedJson = json(stored);
+        if (stored != null && shownPlayerJson != null && storedJson != null && !storedJson.equals(shownPlayerJson)) {
+            try {
+                var base = COMPARE.readTree(shownPlayerJson);
+                var mine = COMPARE.valueToTree(pc);
+                var theirs = COMPARE.readTree(storedJson);
+                var patch = COMPARE.createObjectNode();
+                theirs.fieldNames().forEachRemaining(field -> {
+                    if (java.util.Objects.equals(mine.get(field), base.get(field))
+                        && !java.util.Objects.equals(theirs.get(field), base.get(field))) {
+                        patch.set(field, theirs.get(field));
+                    }
+                });
+                if (!patch.isEmpty()) {
+                    com.dnd.data.JsonMappers.forCampaign(repos.campaignRoot()).readerForUpdating(pc).readValue(patch);
+                    if (shownPlayer == pc) javafx.application.Platform.runLater(() -> {
+                        if (shownPlayer == pc) showPlayer(pc);
+                    });
+                }
+            } catch (java.io.IOException | RuntimeException ex) {
+                status.accept("Couldn't merge changes made elsewhere into " + pc.getName() + ": " + ex.getMessage());
+            }
+        }
+        repos.players().save(pc);
+        shownPlayerJson = json(pc);
     }
 
     Node node() {
@@ -95,6 +171,7 @@ final class ManagePlayersPanel {
     // ------------------------------------------------------------------ list
 
     void showList() {
+        shownPlayer = null;
         Label heading = owner.sectionLabel("Party & Creatures");
         VBox addHost = new VBox();
         VBox xpHost = new VBox();
@@ -263,11 +340,21 @@ final class ManagePlayersPanel {
             pc.getCurrentHitPoints(), pc.getMaxHitPoints(), pc.getCurrentMana(), pc.getMaxMana(),
             pc.getActiveEffects(),
             delta -> {
-                pc.setCurrentHitPoints(Math.max(0, Math.min(pc.getMaxHitPoints(), pc.getCurrentHitPoints() + delta)));
-                repos.players().save(pc);
+                PlayerCharacter current = repos.players().getById(pc.getId());
+                if (current == null) {
+                    status.accept("This character no longer exists.");
+                    showList();
+                    return;
+                }
+                current.setCurrentHitPoints(Math.max(0, Math.min(current.getMaxHitPoints(), current.getCurrentHitPoints() + delta)));
+                repos.players().save(current);
                 showList();
             },
-            () -> showPlayer(pc));
+            () -> {
+                PlayerCharacter current = repos.players().getById(pc.getId());
+                if (current == null) { status.accept("This character no longer exists."); showList(); }
+                else showPlayer(current);
+            });
     }
 
     private Node creatureCard(TrackedCreature c) {
@@ -376,8 +463,21 @@ final class ManagePlayersPanel {
         return content;
     }
 
-    void showPlayer(PlayerCharacter pc) {
-        Runnable persist = () -> repos.players().save(pc);
+    void showPlayer(PlayerCharacter requested) {
+        PlayerCharacter stored = requested.getId() == null ? null : repos.players().getById(requested.getId());
+        PlayerCharacter pc = stored != null ? stored : requested;
+        shownPlayer = pc;
+        shownPlayerJson = json(pc);
+        Runnable persist = () -> {
+            try { saveMerged(pc); }
+            catch (IllegalStateException error) {
+                PlayerCharacter current = repos.players().getById(pc.getId());
+                if (current != null) showPlayer(current);
+                owner.showError("Could not save character", error);
+                // Stop chained callbacks from reporting a successful edit of the stale sheet.
+                throw error;
+            }
+        };
 
         GridPane vitals = vitalsGrid(
             pc.getCurrentHitPoints(), v -> { pc.setCurrentHitPoints(v); persist.run(); },
@@ -424,12 +524,86 @@ final class ManagePlayersPanel {
         refreshEffects.run();
 
         detailFrame(pc.getName(),
-            ProgressionPanel.build(owner, repos, pc, () -> showPlayer(pc)),
+            owner.btn("GM character note", () -> CharacterNotesUi.open(owner, pc)),
+            ProgressionPanel.build(owner, repos, pc, () -> {
+                var latest = repos.players().getById(pc.getId());
+                if (latest == null) showList();
+                else showPlayer(latest);
+            }),
             subLabel("Vitals"), vitals,
+            fullSheet(pc),
             subLabel("Class & Race Features"), featuresBox(pc, persist),
             workshopBox(pc, persist),
             headerRow("Items", addItem), itemPicker, itemsBox,
             headerRow("Active Effects", addEffect), effectPicker, effectsBox);
+    }
+
+    private Node fullSheet(PlayerCharacter pc) {
+        var sheet = com.dnd.lan.LanSheet.build(pc, repos, "", com.dnd.ui.i18n.UiTranslator::text,
+            com.dnd.data.JsonMappers.create());
+        VBox content = new VBox(7);
+        for (String key : List.of("race", "className", "subclass", "level", "xp", "armorClass",
+                "armorBreakdown", "initiative", "speed", "proficiency", "passivePerception", "hitDice",
+                "deathSuccesses", "deathFailures", "inspiration", "casting", "abilities", "skills",
+                "slots", "attacks", "actions", "passives", "proficiencies", "features", "notes")) {
+            var value = sheet.get(key);
+            if (value == null || value.isEmpty() && value.isContainerNode() || value.isTextual() && value.asText().isBlank()) continue;
+            content.getChildren().add(subLabel(com.dnd.ui.components.EntityForm.humanize(key)));
+            appendSheetValue(content, value);
+        }
+        if (pc.getBackstory() != null && !pc.getBackstory().isBlank()) {
+            content.getChildren().addAll(subLabel("Backstory"), sheetText(pc.getBackstory()));
+        }
+        VBox spells = new VBox(6);
+        var descriptions = com.dnd.data.EntityDescriptions.of(repos);
+        var catalog = repos.spells().list().stream().collect(java.util.stream.Collectors.toMap(
+            com.dnd.model.magic.Spell::getId, java.util.function.Function.identity(), (first, duplicate) -> first));
+        for (var entry : com.dnd.ui.components.DisplayOrder.named(pc.getSpells(), known -> {
+            var spell = catalog.get(known.getSpellId());
+            return spell == null ? known.getSpellId() : spell.getName();
+        })) {
+            var spell = catalog.get(entry.getSpellId());
+            if (spell == null) {
+                spells.getChildren().add(sheetText("Missing spell: " + entry.getSpellId()));
+                continue;
+            }
+            TextArea details = new TextArea(descriptions.spellSummary(spell) + "\n\n" + descriptions.spellBody(spell));
+            details.setEditable(false); details.setWrapText(true); details.setPrefRowCount(6);
+            TitledPane row = new TitledPane(spell.getName() + " (rank " + entry.getRank() + ")", details);
+            row.setExpanded(false);
+            com.dnd.ui.components.EntityHoverCard.spell(row, spell, repos);
+            spells.getChildren().add(row);
+        }
+        if (spells.getChildren().isEmpty()) spells.getChildren().add(sheetText("No spells or spell-like abilities."));
+        content.getChildren().addAll(subLabel("Spells & spell-like abilities"), spells);
+        TitledPane pane = new TitledPane("Full character sheet", content);
+        pane.setExpanded(true);
+        return pane;
+    }
+
+    private void appendSheetValue(VBox content, com.fasterxml.jackson.databind.JsonNode value) {
+        if (value.isArray()) {
+            List<com.fasterxml.jackson.databind.JsonNode> rows = new ArrayList<>();
+            value.forEach(rows::add);
+            if (rows.stream().allMatch(row -> row.hasNonNull("name"))) {
+                rows = com.dnd.ui.components.DisplayOrder.named(rows, row -> row.path("name").asText());
+            }
+            for (var row : rows) appendSheetValue(content, row);
+        } else if (value.isObject()) {
+            List<String> fields = new ArrayList<>();
+            value.fields().forEachRemaining(e -> {
+                if (!e.getValue().isNull()) fields.add(com.dnd.ui.components.EntityForm.humanize(e.getKey())
+                    + ": " + e.getValue().asText());
+            });
+            content.getChildren().add(sheetText(String.join(" | ", fields)));
+        } else content.getChildren().add(sheetText(value.asText()));
+    }
+
+    private Label sheetText(String value) {
+        Label label = new Label(value);
+        label.setWrapText(true);
+        label.setMaxWidth(330);
+        return label;
     }
 
     /**
@@ -593,7 +767,12 @@ final class ManagePlayersPanel {
         if (!kit.getResistances().isEmpty()) {
             box.getChildren().add(owner.body("Resists: " + String.join(", ", kit.getResistances())));
         }
-        for (FeatureRules.Action action : kit.getActions()) {
+        if (kit.getActions().stream().anyMatch(FeatureRules.Action::isLimited)) {
+            Label recharge = owner.body("Uses show what is left. The rest listed beside a feature restores its uses.");
+            recharge.setWrapText(true);
+            box.getChildren().add(recharge);
+        }
+        for (FeatureRules.Action action : com.dnd.ui.components.DisplayOrder.named(kit.getActions(), FeatureRules.Action::getName)) {
             int left = action.usesLeft(pc.getFeatureUses());
             Label label = new Label(action.getName() + "  ·  " + action.usesLabel(pc.getFeatureUses()));
             label.getStyleClass().add(left > 0 ? "body-label" : "muted-label");
@@ -621,7 +800,7 @@ final class ManagePlayersPanel {
             }
             box.getChildren().add(row);
         }
-        for (FeatureRules.Passive passive : kit.getPassives()) {
+        for (FeatureRules.Passive passive : com.dnd.ui.components.DisplayOrder.named(kit.getPassives(), FeatureRules.Passive::name)) {
             Label p = new Label("• " + passive.name());
             p.getStyleClass().add("muted-label");
             p.setWrapText(true);
@@ -634,6 +813,7 @@ final class ManagePlayersPanel {
     }
 
     void showCreature(TrackedCreature c) {
+        shownPlayer = null;
         TextField name = new TextField(c.getName());
         name.getStyleClass().add("dnd-text-field");
         name.textProperty().addListener((o, old, v) -> { c.setName(v); saveCreatures(); });
@@ -715,8 +895,13 @@ final class ManagePlayersPanel {
             box.getChildren().add(hint("No items."));
             return;
         }
-        for (PlayerCharacter.PlayerItem item : new ArrayList<>(items)) {
-            Item catalogItem = repos.items().getById(item.getItemId());
+        var catalog = repos.items().list().stream().collect(java.util.stream.Collectors.toMap(
+            Item::getId, java.util.function.Function.identity(), (first, duplicate) -> first));
+        for (PlayerCharacter.PlayerItem item : com.dnd.ui.components.DisplayOrder.named(items, carried -> {
+            Item found = catalog.get(carried.getItemId());
+            return found == null ? carried.getItemId() : found.getName();
+        })) {
+            Item catalogItem = catalog.get(item.getItemId());
             Label label = owner.body((catalogItem != null ? catalogItem.getName() : item.getItemId())
                 + (item.getQuantity() > 1 ? "  ×" + item.getQuantity() : ""));
             label.setWrapText(true);
@@ -746,7 +931,7 @@ final class ManagePlayersPanel {
             box.getChildren().add(hint("No active effects."));
             return;
         }
-        for (ActiveEffect effect : new ArrayList<>(effects)) {
+        for (ActiveEffect effect : com.dnd.ui.components.DisplayOrder.named(effects, ActiveEffect::label)) {
             Label label = owner.body(effect.label());
             label.setWrapText(true);
             label.setMaxWidth(Double.MAX_VALUE);

@@ -444,10 +444,7 @@ public class WorldMapScene extends BaseScene {
         dialog.setHeaderText("Give this world map a unique name.");
         styleDialog(dialog);
         dialog.showAndWait().ifPresent(name -> run(() -> {
-            repos.maps().validateName(name, map.getId());
-            GameMap fresh = repos.maps().getById(map.getId());
-            fresh.setName(name.strip());
-            repos.maps().update(fresh);
+            repos.maps().rename(map.getId(), name);
             status.setText("Renamed.");
         }));
     }

@@ -41,6 +41,7 @@ public class CliSession {
         this.campaignContext = campaignContext;
         // A local-network session only ever shows the campaign it was started for.
         com.dnd.lan.LanSessionServer.stopUnlessFor(campaignContext == null ? null : campaignContext.getPath());
+        com.dnd.web.CompanionHost.stopUnlessFor(campaignContext == null ? null : campaignContext.getPath());
     }
 
     public String getActivePlayerCharacterId() {
@@ -58,6 +59,7 @@ public class CliSession {
     public void setFirebaseSync(FirebaseSessionSync firebaseSync) {
         if (this.firebaseSync != null) {
             this.firebaseSync.stopListening();
+            this.firebaseSync.stopLiveRoster();
             this.firebaseSync.closeChat();
         }
         this.firebaseSync = firebaseSync;

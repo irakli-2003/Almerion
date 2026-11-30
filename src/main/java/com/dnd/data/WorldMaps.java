@@ -2,6 +2,7 @@ package com.dnd.data;
 
 import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.MapPin;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,43 +42,60 @@ public final class WorldMaps {
      * Also keeps the party on a single map.
      */
     public List<GameMap> ensure() {
-        MapRepository maps = repos.maps();
-        boolean upgrading = list().isEmpty();
-        if (upgrading) {
-            for (GameMap map : maps.list()) {
-                if (!map.getMapLinks().isEmpty() || map.getPartyPosition() != null) {
-                    map.setWorldMap(true);
-                    maps.saveWorldState(map);
+        if (LiveMapDrafts.hasOpen(repos.campaignRoot())) {
+            List<GameMap> worlds = list();
+            GameMap party = worlds.stream().filter(map -> map.getPartyPosition() != null).findFirst().orElse(null);
+            boolean stray = repos.maps().list().stream().anyMatch(map -> map.getPartyPosition() != null
+                && (party == null || !Objects.equals(map.getId(), party.getId())));
+            if (worlds.isEmpty() || stray)
+                throw new IllegalStateException("Save and close live map drafts before repairing world maps.");
+            return worlds;
+        }
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                MapRepository maps = repos.maps();
+                boolean upgrading = list().isEmpty();
+                if (upgrading) {
+                    for (GameMap map : maps.list()) {
+                        if (!map.getMapLinks().isEmpty() || map.getPartyPosition() != null) {
+                            map.setWorldMap(true);
+                            maps.saveWorldState(map);
+                        }
+                    }
                 }
+                if (list().isEmpty()) {
+                    create(uniqueDefaultName(), null, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                }
+                if (upgrading) autoPlace(unplaced());
+                GameMap partyMap = partyMap();
+                for (GameMap map : maps.list()) {
+                    boolean strayParty = map.getPartyPosition() != null
+                        && (partyMap == null || !Objects.equals(map.getId(), partyMap.getId()));
+                    if (strayParty) {
+                        map.setPartyPosition(null);
+                        maps.saveWorldState(map);
+                    }
+                }
+                return list();
             }
         }
-        if (list().isEmpty()) {
-            create(uniqueDefaultName(), null, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-        }
-        if (upgrading) autoPlace(unplaced());
-        GameMap partyMap = partyMap();
-        for (GameMap map : maps.list()) {
-            boolean strayParty = map.getPartyPosition() != null
-                && (partyMap == null || !Objects.equals(map.getId(), partyMap.getId()));
-            if (strayParty) {
-                map.setPartyPosition(null);
-                maps.saveWorldState(map);
-            }
-        }
-        return list();
     }
 
     /** Creates a new world map from a template (null = blank) with a unique name. */
     public GameMap create(String name, MapTemplates.Template template, int width, int height) {
-        repos.maps().validateName(name, null);
-        String clean = name.strip();
-        var ids = new IdHandler(new CampaignPaths(repos.campaignRoot()).idRegistryFile());
-        String id = ids.generateId(clean, "world/maps.json");
-        GameMap map = MapTemplates.create(template == null ? new MapTemplates.Template("Blank map", null) : template,
-            id, clean, width, height);
-        map.setWorldMap(true);
-        repos.maps().add(map);
-        return map;
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                repos.maps().validateName(name, null);
+                String clean = name.strip();
+                var ids = new IdHandler(new CampaignPaths(repos.campaignRoot()).idRegistryFile());
+                String id = ids.generateId(clean, "world/maps.json");
+                GameMap map = MapTemplates.create(template == null ? new MapTemplates.Template("Blank map", null) : template,
+                    id, clean, width, height);
+                map.setWorldMap(true);
+                repos.maps().add(map);
+                return map;
+            }
+        }
     }
 
     /**
@@ -86,28 +104,32 @@ public final class WorldMaps {
      */
     public GameMap createLocation(String name, MapTemplates.Template template, int width, int height,
                                   String worldId, int x, int y) {
-        GameMap world = requireWorld(worldId);
-        if (x < 0 || y < 0 || x >= world.getWidth() || y >= world.getHeight()) {
-            throw new IllegalArgumentException("Click the square on the world map where this location is.");
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap world = requireWorld(worldId);
+                if (x < 0 || y < 0 || x >= world.getWidth() || y >= world.getHeight()) {
+                    throw new IllegalArgumentException("Click the square on the world map where this location is.");
+                }
+                MapPin taken = world.linkAt(x, y);
+                if (taken != null) {
+                    throw new IllegalArgumentException("That square already leads to " + taken.getName() + ". Choose another square.");
+                }
+                repos.maps().validateName(name, null);
+                String clean = name.strip();
+                var ids = new IdHandler(new CampaignPaths(repos.campaignRoot()).idRegistryFile());
+                String id = ids.generateId(clean, "world/maps.json");
+                GameMap map = MapTemplates.create(template == null ? new MapTemplates.Template("Blank map", null) : template,
+                    id, clean, width, height);
+                repos.maps().add(map);
+                try {
+                    link(worldId, id, x, y);
+                } catch (RuntimeException e) {
+                    repos.maps().delete(id);
+                    throw e;
+                }
+                return map;
+            }
         }
-        MapPin taken = world.linkAt(x, y);
-        if (taken != null) {
-            throw new IllegalArgumentException("That square already leads to " + taken.getName() + ". Choose another square.");
-        }
-        repos.maps().validateName(name, null);
-        String clean = name.strip();
-        var ids = new IdHandler(new CampaignPaths(repos.campaignRoot()).idRegistryFile());
-        String id = ids.generateId(clean, "world/maps.json");
-        GameMap map = MapTemplates.create(template == null ? new MapTemplates.Template("Blank map", null) : template,
-            id, clean, width, height);
-        repos.maps().add(map);
-        try {
-            link(worldId, id, x, y);
-        } catch (RuntimeException e) {
-            repos.maps().delete(id);
-            throw e;
-        }
-        return map;
     }
 
     /**
@@ -116,58 +138,72 @@ public final class WorldMaps {
      * were placed.
      */
     public int autoPlace(List<GameMap> maps) {
-        GameMap partyMap = partyMap();
-        return autoPlace(maps, partyMap == null ? null : partyMap.getId());
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap partyMap = partyMap();
+                return autoPlace(maps, partyMap == null ? null : partyMap.getId());
+            }
+        }
     }
 
     /** Like {@link #autoPlace(List)} but starts on world map {@code firstWorldId}. */
     public int autoPlace(List<GameMap> maps, String firstWorldId) {
-        List<GameMap> locations = maps.stream().filter(m -> !m.isWorldMap()).toList();
-        List<GameMap> targets = new ArrayList<>(list());
-        GameMap first = targets.stream().filter(m -> Objects.equals(m.getId(), firstWorldId)).findFirst().orElse(null);
-        if (first != null) {
-            targets.remove(first);
-            targets.add(0, first);
-        }
-        int placed = 0;
-        int next = 0;
-        for (GameMap world : targets) {
-            world.ensureGridSize();
-            boolean changed = false;
-            for (int y = 0; y < world.getHeight() && next < locations.size(); y++) {
-                for (int x = 0; x < world.getWidth() && next < locations.size(); x++) {
-                    var party = world.getPartyPosition();
-                    if (world.linkAt(x, y) != null || (party != null && party.getX() == x && party.getY() == y)) continue;
-                    GameMap location = locations.get(next++);
-                    String name = location.getName() == null || location.getName().isBlank() ? location.getId() : location.getName();
-                    world.linkMap(location.getId(), name, x, y);
-                    changed = true;
-                    placed++;
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                var available = unplaced().stream().collect(java.util.stream.Collectors.toMap(GameMap::getId, m -> m));
+                List<GameMap> locations = maps.stream().map(m -> available.remove(m.getId()))
+                    .filter(Objects::nonNull).toList();
+                List<GameMap> targets = new ArrayList<>(list());
+                GameMap first = targets.stream().filter(m -> Objects.equals(m.getId(), firstWorldId)).findFirst().orElse(null);
+                if (first != null) {
+                    targets.remove(first);
+                    targets.add(0, first);
                 }
+                int placed = 0;
+                int next = 0;
+                for (GameMap world : targets) {
+                    world.ensureGridSize();
+                    boolean changed = false;
+                    for (int y = 0; y < world.getHeight() && next < locations.size(); y++) {
+                        for (int x = 0; x < world.getWidth() && next < locations.size(); x++) {
+                            var party = world.getPartyPosition();
+                            if (world.linkAt(x, y) != null || (party != null && party.getX() == x && party.getY() == y)) continue;
+                            GameMap location = locations.get(next++);
+                            String name = location.getName() == null || location.getName().isBlank() ? location.getId() : location.getName();
+                            world.linkMap(location.getId(), name, x, y);
+                            changed = true;
+                            placed++;
+                        }
+                    }
+                    if (changed) repos.maps().saveWorldState(world);
+                    if (next >= locations.size()) break;
+                }
+                return placed;
             }
-            if (changed) repos.maps().saveWorldState(world);
-            if (next >= locations.size()) break;
         }
-        return placed;
     }
 
     /** Moves the pin on {@code (fromX, fromY)} of a world map to the free square {@code (toX, toY)}. */
     public MapPin movePin(String worldMapId, int fromX, int fromY, int toX, int toY) {
-        GameMap world = requireWorld(worldMapId);
-        MapPin pin = world.linkAt(fromX, fromY);
-        if (pin == null) throw new IllegalArgumentException("There is no pin on that square.");
-        if (toX < 0 || toY < 0 || toX >= world.getWidth() || toY >= world.getHeight()) {
-            throw new IllegalArgumentException("That square is outside the world map.");
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap world = requireWorld(worldMapId);
+                MapPin pin = world.linkAt(fromX, fromY);
+                if (pin == null) throw new IllegalArgumentException("There is no pin on that square.");
+                if (toX < 0 || toY < 0 || toX >= world.getWidth() || toY >= world.getHeight()) {
+                    throw new IllegalArgumentException("That square is outside the world map.");
+                }
+                if (fromX == toX && fromY == toY) return pin;
+                MapPin taken = world.linkAt(toX, toY);
+                if (taken != null) {
+                    throw new IllegalArgumentException("That square already leads to " + taken.getName() + ". Choose another square.");
+                }
+                world.unlinkAt(fromX, fromY);
+                MapPin moved = world.linkMap(pin.getMapId(), pin.getName(), toX, toY);
+                repos.maps().saveWorldState(world);
+                return moved;
+            }
         }
-        if (fromX == toX && fromY == toY) return pin;
-        MapPin taken = world.linkAt(toX, toY);
-        if (taken != null) {
-            throw new IllegalArgumentException("That square already leads to " + taken.getName() + ". Choose another square.");
-        }
-        world.unlinkAt(fromX, fromY);
-        MapPin moved = world.linkMap(pin.getMapId(), pin.getName(), toX, toY);
-        repos.maps().saveWorldState(world);
-        return moved;
     }
 
     /** For each map id, the names of the world maps that have a pin leading to it. */
@@ -203,56 +239,62 @@ public final class WorldMaps {
 
     /** Moves the party to {@code (x, y)} of world map {@code mapId}, removing it from every other map. */
     public void moveParty(String mapId, int x, int y) {
-        GameMap target = requireWorld(mapId);
-        target.moveParty(x, y);
-        for (GameMap map : repos.maps().list()) {
-            if (!Objects.equals(map.getId(), mapId) && map.getPartyPosition() != null) {
-                map.setPartyPosition(null);
-                repos.maps().saveWorldState(map);
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap target = requireWorld(mapId);
+                target.moveParty(x, y);
+                for (GameMap map : repos.maps().list()) {
+                    if (!Objects.equals(map.getId(), mapId) && map.getPartyPosition() != null) {
+                        map.setPartyPosition(null);
+                        repos.maps().saveWorldState(map);
+                    }
+                }
+                repos.maps().saveWorldState(target);
             }
         }
-        repos.maps().saveWorldState(target);
     }
 
     public void hideParty() {
-        for (GameMap map : repos.maps().list()) {
-            if (map.getPartyPosition() != null) {
-                map.setPartyPosition(null);
-                repos.maps().saveWorldState(map);
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                for (GameMap map : repos.maps().list()) {
+                    if (map.getPartyPosition() != null) {
+                        map.setPartyPosition(null);
+                        repos.maps().saveWorldState(map);
+                    }
+                    }
             }
         }
     }
 
     public MapPin link(String worldMapId, String targetMapId, int x, int y) {
-        GameMap world = requireWorld(worldMapId);
-        GameMap target = repos.maps().getById(targetMapId);
-        if (target == null) throw new IllegalArgumentException("Choose a map to link to.");
-        String name = target.getName() == null || target.getName().isBlank() ? target.getId() : target.getName();
-        MapPin pin = world.linkMap(target.getId(), name, x, y);
-        repos.maps().saveWorldState(world);
-        return pin;
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap world = requireWorld(worldMapId);
+                GameMap target = repos.maps().getById(targetMapId);
+                if (target == null) throw new IllegalArgumentException("Choose a map to link to.");
+                String name = target.getName() == null || target.getName().isBlank() ? target.getId() : target.getName();
+                MapPin pin = world.linkMap(target.getId(), name, x, y);
+                repos.maps().saveWorldState(world);
+                return pin;
+            }
+        }
     }
 
     /** Saves editor terrain, artwork and location pins without changing the party's live position. */
-    public void saveLayout(GameMap edited) {
-        GameMap stored = requireWorld(edited.getId());
-        for (MapPin pin : edited.getMapLinks()) {
-            GameMap target = repos.maps().getById(pin.getMapId());
-            if (target == null || Objects.equals(target.getId(), edited.getId())) {
-                throw new IllegalArgumentException("Choose a map to link to.");
-            }
-        }
-        edited.setWorldMap(true);
-        edited.setPartyPosition(stored.getPartyPosition());
-        repos.maps().refreshPinNames(edited);
-        repos.maps().saveWorldState(edited);
+    public JsonNode saveLayout(GameMap edited, JsonNode revision) {
+        return repos.maps().saveIfUnchanged(edited, revision, true);
     }
 
     public boolean unlink(String worldMapId, int x, int y) {
-        GameMap world = requireWorld(worldMapId);
-        boolean removed = world.unlinkAt(x, y);
-        if (removed) repos.maps().saveWorldState(world);
-        return removed;
+        try (var writer = LiveMapDrafts.beginWrite(repos.campaignRoot())) {
+            synchronized (OperationHistory.catalogueLock()) {
+                GameMap world = requireWorld(worldMapId);
+                boolean removed = world.unlinkAt(x, y);
+                if (removed) repos.maps().saveWorldState(world);
+                return removed;
+            }
+        }
     }
 
     private String uniqueDefaultName() {

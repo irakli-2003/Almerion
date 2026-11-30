@@ -1,5 +1,6 @@
 package com.dnd.sync;
 
+import com.dnd.data.CampaignFileLimit;
 import com.dnd.data.JsonMappers;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
@@ -14,7 +15,7 @@ import java.util.*;
 
 /** Large campaign files stay on disk; only their verified transfer manifest travels through Git. */
 public final class ManualFiles {
-    public static final long MAX_GIT_BYTES = 100L * 1024 * 1024;
+    public static final long MAX_GIT_BYTES = CampaignFileLimit.MAX_BYTES;
     public static final String MANIFEST = ".almerion-manual-files.json";
     private static final String BEGIN = "# Almerion manual-transfer files (managed)\n";
     private static final String END = "# End Almerion manual-transfer files\n";

@@ -8,7 +8,7 @@ package com.dnd.model.world.map;
  * own lifecycle - moving/removing a token on the map never mutates the
  * underlying catalog entry.
  */
-public class MapEntity implements MapObject {
+public class MapEntity extends GuardedMapObject {
     private String id;
     private String name;
     /** Discriminator for {@link MapObject} polymorphic (de)serialization; always "entity" for this type. */
@@ -18,7 +18,6 @@ public class MapEntity implements MapObject {
     /** Id of the referenced entity within that catalog. */
     private String entityId;
     private String symbol;
-    private Position position;
     private CombatState combat;
 
     public MapEntity() {
@@ -30,7 +29,7 @@ public class MapEntity implements MapObject {
         this.entityType = entityType;
         this.entityId = entityId;
         this.symbol = symbol;
-        this.position = position;
+        setPosition(position);
     }
 
     public String getId() {
@@ -38,6 +37,7 @@ public class MapEntity implements MapObject {
     }
 
     public void setId(String id) {
+        requireVisibilityMutation();
         this.id = id;
     }
 
@@ -54,6 +54,7 @@ public class MapEntity implements MapObject {
     }
 
     public void setKind(String kind) {
+        requireVisibilityMutation();
         this.kind = kind;
     }
 
@@ -62,6 +63,7 @@ public class MapEntity implements MapObject {
     }
 
     public void setEntityType(String entityType) {
+        requireVisibilityMutation();
         this.entityType = entityType;
     }
 
@@ -70,6 +72,7 @@ public class MapEntity implements MapObject {
     }
 
     public void setEntityId(String entityId) {
+        requireVisibilityMutation();
         this.entityId = entityId;
     }
 
@@ -91,19 +94,9 @@ public class MapEntity implements MapObject {
     }
 
     @Override
-    public Position getPosition() {
-        return position;
-    }
-
-    @Override
-    public void setPosition(Position position) {
-        this.position = position;
-    }
-
-    @Override
     public String toString() {
         String label = name != null ? name : entityId;
-        return label + " [" + getSymbol() + "]" + (position != null ? " @ " + position : "");
+        return label + " [" + getSymbol() + "]" + (getPosition() != null ? " @ " + getPosition() : "");
     }
 }
 

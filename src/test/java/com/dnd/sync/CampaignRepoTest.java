@@ -73,6 +73,31 @@ public class CampaignRepoTest {
         return target;
     }
 
+    @Test public void liveMapExcludesDirectAndQueuedCampaignSync() throws Exception {
+        Path root = campaign("live-map");
+        var repos = new com.dnd.data.CampaignRepositories(root);
+        repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).connect(remote).outcome());
+        var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map");
+        draft.map().setName("Unsaved map");
+        try {
+            var direct = repo(root).sync();
+            assertEquals(CampaignRepo.Outcome.FAILED, direct.outcome());
+            assertTrue(direct.message().contains("live map"));
+            var ran = new java.util.concurrent.atomic.AtomicBoolean();
+            var queued = CampaignSyncService.withCampaignLock(root, () -> {
+                ran.set(true);
+                return CampaignRepo.Result.of(CampaignRepo.Outcome.SYNCED, "unexpected");
+            });
+            assertEquals(CampaignRepo.Outcome.FAILED, queued.outcome());
+            assertFalse(ran.get());
+        } finally {
+            draft.save();
+            draft.release();
+        }
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).sync().outcome());
+    }
+
     @Test public void rejectedUploadIncludesServerExplanationAndLocalSafetyNotice() {
         String explanation = "remote: error: File music/theme.wav is 150 MB; exceeds the file size limit.";
         var result = CampaignRepo.pushFailure(
@@ -125,6 +150,41 @@ public class CampaignRepoTest {
         assertEquals(CampaignRepo.Outcome.SYNCED, repo(second).sync().outcome());
         assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).sync().outcome());
         assertFalse(Files.exists(first.resolve("storyline/chapter1.md")));
+    }
+
+    @Test public void closeSkipsUnavailableRemoteOnlyWhenThereIsNothingToUpload() throws Exception {
+        Path first = campaign("first");
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).connect(remote).outcome());
+        Files.move(Path.of(java.net.URI.create(remote)), temp.getRoot().toPath().resolve("unavailable.git"));
+
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).syncBeforeClose().outcome());
+        assertTrue(repo(first).sync().outcome() != CampaignRepo.Outcome.SYNCED);
+
+        write(first, "storyline/chapter1.md", "# Saved edit");
+        assertTrue(repo(first).syncBeforeClose().outcome() != CampaignRepo.Outcome.SYNCED);
+        assertEquals("# Saved edit", read(first, "storyline/chapter1.md"));
+        // The first attempt committed the edit: a clean worktree still has an unpublished commit.
+        assertTrue(repo(first).syncBeforeClose().outcome() != CampaignRepo.Outcome.SYNCED);
+    }
+
+    @Test public void freshFastForwardKeepsSafetyBackupAndUnchangedOpenCreatesNoMoreBackups() throws Exception {
+        Path first = campaign("first");
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).connect(remote).outcome());
+        Path second = cloneOf("second");
+        write(first, "world/npcs.json", "[{\"name\":\"Latest on other device\"}]");
+        write(first, "storyline/session.txt", "Latest scene");
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).commitAndPush().outcome());
+        var backups = com.dnd.data.CampaignRestorePoints.forCampaign(second);
+        int count = backups.list().size();
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(second).sync().outcome());
+        assertEquals("Latest scene", read(second, "storyline/session.txt"));
+        assertEquals(count + 1, backups.list().size());
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(second).sync().outcome());
+        assertEquals(count + 1, backups.list().size());
+        write(first, "storyline/session.txt", "An even newer scene");
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).commitAndPush().outcome());
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(second).sync().outcome());
+        assertEquals("An even newer scene", read(second, "storyline/session.txt"));
     }
 
     @Test public void oversizedFilesStayLocalAndRecipientGetsTransferNotice() throws Exception {
@@ -441,6 +501,41 @@ public class CampaignRepoTest {
         CampaignRepo.Result result = repo(first).connect("https://127.0.0.1:1/nobody/nothing.git");
         assertEquals(result.message(), CampaignRepo.Outcome.OFFLINE, result.outcome());
         assertTrue("local work is committed even when offline", CampaignRepo.isRepository(first));
+    }
+
+    @Test
+    public void onlyKnownConnectivityFailuresAreRetriedAsOffline() {
+        var dns = new org.eclipse.jgit.api.errors.TransportException("fetch failed",
+            new java.net.UnknownHostException("internal.example"));
+        var dnsResult = CampaignRepo.failure(dns);
+        assertEquals(CampaignRepo.Outcome.OFFLINE, dnsResult.outcome());
+        assertTrue(dnsResult.message().contains("DNS"));
+        assertFalse(dnsResult.message().contains("internal.example"));
+        var tls = new org.eclipse.jgit.api.errors.TransportException("fetch failed",
+            new javax.net.ssl.SSLHandshakeException("certificate rejected"));
+        assertEquals(CampaignRepo.Outcome.FAILED, CampaignRepo.failure(tls).outcome());
+        assertTrue(CampaignRepo.failure(tls).message().contains("secure connection"));
+        assertEquals(CampaignRepo.Outcome.FAILED,
+            CampaignRepo.failure(new org.eclipse.jgit.api.errors.TransportException("unexpected")).outcome());
+    }
+
+    @Test
+    public void anotherAlmerionJobCannotRecoverAnIndexLockWhileSyncIsActive() throws Exception {
+        Path first = campaign("first");
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).connect(remote).outcome());
+        Path indexLock = first.resolve(".git/index.lock");
+        Files.writeString(indexLock, "in use");
+        try (var channel = java.nio.channels.FileChannel.open(first.resolve(".git/almerion-sync.lock"),
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+             var held = channel.lock()) {
+            var result = CampaignSyncService.withCampaignLock(first, () -> repo(first).recoverIndexLock());
+            assertEquals(CampaignRepo.Outcome.FAILED, result.outcome());
+            assertTrue(result.message().contains("Another Almerion instance"));
+            assertEquals("in use", Files.readString(indexLock));
+        }
+        assertEquals(CampaignRepo.Outcome.SYNCED,
+            CampaignSyncService.withCampaignLock(first, () -> repo(first).recoverIndexLock()).outcome());
+        assertFalse(Files.exists(indexLock));
     }
 
     @Test

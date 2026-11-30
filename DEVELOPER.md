@@ -292,6 +292,84 @@ host-only metadata and directory records are not publicly readable. Legacy token
 Host demotion or campaign deletion also stops further snapshot reads immediately; previously
 downloaded plaintext cannot be revoked.
 
+Online projector publication and reads are disabled. The local projector still attempts to clear
+previously published frames on open and close; older clients may still see an uncleared frame.
+The Firebase projector publication API rejects writes; do not re-enable it until
+cross-process map-write exclusivity and player visibility are addressed.
+
+The shared draft has a JavaFX-thread visibility boundary for the GM editor's
+one-shot sight preview. It invalidates that preview before covered sight-setting
+and brush edits, editor and battle token placement/movement/removal, and battle
+turn rewind; observed revision conflicts, saves, redraw notifications and draft
+release also revoke it. Editor and battle startup grid repair also goes through
+the boundary. Covered mutations, previews, saves, recovery copies, exports and
+releases reject reentrant visibility operations; draft change notifications must
+run on the JavaFX thread. The boundary serializes covered mutations and preview
+calculations on its own lock, not the entire mutable map API.
+Save preparation permits `Draft.mutateDuringSave` only during an active save
+on the JavaFX thread; it does not permit a nested save or ordinary mutation operation.
+World pin names are prepared before the final raw revision check, then checked
+again at write time. If target names change in between, saving fails and retains
+the draft. A save from another thread fails if it needs such a guarded update.
+
+While a draft is open or retained, its `GameMap` guards grid replacement and
+repair, dimension setters, and placement, movement and removal methods: callers
+must use `Draft.mutateVisibility` on the JavaFX thread. A rejected direct call
+revokes an active preview before throwing. The map ID cannot change while
+attached. `MapActor.drop` checks the same guard before removing inventory;
+independent loaded maps remain unguarded. The guard is removed only when a
+clean draft leaves the registry. Guarded methods do not themselves notify the
+other window; a caller must still invoke `Draft.changed` after a successful
+mutation.
+
+Cells in the attached grid guard sight, passability, terrain and effect
+assignment, plus their occupant setter/add/remove methods. Guarded grid
+replacement and repair attach new cells and detach removed cells; a cell
+already owned by another live draft is rejected before replacement. All
+built-in map objects and their positions are guarded while attached, including
+actor instance IDs, entity IDs and player sight settings; duplicate references
+are counted. Unknown `MapObject` implementations must derive from
+`GuardedMapObject` or cannot be attached to a live draft. Actor inventories
+and carried item-token positions are guarded too; their list edits require the
+boundary. Layer list edits and layer properties also require the boundary;
+editor add, delete, stacking, opacity, movement and resize operations use it.
+Layer inputs are copied on attachment, and cross-draft ownership is rejected.
+Drawing list edits, drawing properties and point-list edits also require the
+boundary; editor creation, erasing, movement, resizing and style edits use it.
+Drawing lists and point inputs are copied on attachment, and drawings cannot
+belong to two live drafts. Group list edits, properties and member keys also
+require the boundary; editor grouping, ungrouping and cascading deletion use it.
+Group and member-list inputs are copied on attachment, and cross-draft group
+ownership is rejected. Map-link lists and pin properties are guarded; editor
+placement, movement and deletion and battle name refresh use the boundary.
+The map's initiative position is guarded, including battle publication and its
+save hook. Objects, layers, drawings, groups and pins removed during a
+mutation remain guarded until it ends, so
+movement and rewind cannot expose a temporarily unguarded token. Draft grid,
+row and occupant list views reject direct edits, even inside the boundary;
+use the guarded map/cell APIs instead. Inputs are copied when attached so an
+old list reference cannot change the draft. Independently loaded maps retain
+their ordinary mutable model behavior unless they alias an owned cell, object
+or position; an object cannot be owned by two live drafts.
+
+The current visibility calculation reads grid dimensions, sight classifications,
+player identity, position and occupants, and sight settings. The UI's known
+writes to these fields use the boundary, including `TurnHistory.restore`;
+separate repository-loaded map forms and CLI pages do not share the draft and
+their persistent writes are guarded. Passability, terrain and cell effects do
+not currently change this coordinate calculation, although their assignments
+are guarded for shared-draft consistency. Shared-save safety is broader:
+party position, sheet/combat state and mutable nested
+objects (including effect and item internals) can still bypass this boundary.
+An unowned object or position is not guarded until inserted. Ownership here is
+not a complete player-map mutation feed; future writers and other editor/battle
+paths are not comprehensively wired or audited for player projections. History
+undo and campaign restore are blocked while a
+draft is open or retained rather than applied through it.
+Do not treat this GM preview as a complete invalidation feed, queue its lifecycle
+events, expose them to players, or enable map publication. External writers can
+still race the revision check or final replacement.
+
 `node src\test\firebase\cloud-rules.mjs` exercises the combined deployed rules against the
 loopback emulator (same setup as below), including role spoofing, unsafe index writes,
 concurrent applications, private applicant reads, host impersonation and expiry.
@@ -415,8 +493,9 @@ credentials or custom provider addresses. To configure SMTP:
   Verification on). Spaces in the password are removed automatically.
 - Port `465` switches to implicit SSL. Office, university and VPN networks often block 587, 465
   and 25. No app setting can work around that.
-- **Test email settings** on the login screen sends a real message and reports the exact
-  error. When sending fails, the code is shown on screen instead.
+- For SMTP diagnostics, `EmailService.testConnection()` sends a test message to the configured
+  sender. It is not exposed on the sign-in screen. Device-local accounts can show a code
+  on screen when sending fails.
 
 ### Bug and suggestion reports
 
@@ -425,14 +504,14 @@ credentials or custom provider addresses. To configure SMTP:
   `DialogPane` as the scene root to avoid automatic-sizing feedback and flashing.
   Reporting consumes the button action so the original dialog stays open.
   It captures only the app scene, not the desktop.
-- The report dialog previews the screenshot and permits removal before sending.
+- The report dialog previews an optional screenshot; inclusion is off by default.
   Successful sends are confirmed in the same form with an enabled Close button, not a
   second modal popup. Its action buttons keep their full preferred widths without
   uniform sizing, and the dialog cannot shrink below its preferred content width.
-  `auth/EmailService` sends UTF-8 MIME multipart reports with an optional PNG attachment;
-  the recipient defaults to the SMTP sender address, never its password.
-- Without usable SMTP, the user can export a complete `.eml` draft with the same optional
-  attachment. Screenshots remain in memory unless explicitly exported or sent.
+  Reports use `EmailService` over certificate-checked SMTP and a fixed support address.
+  **Configure email** tests the sender by emailing that address (not support) before
+  saving SMTP settings. In-app setup protects the password with Windows DPAPI and
+  atomically replaces the local configuration. No Firebase changes are needed.
 - PNG encoding uses `java.desktop` and JavaFX's PixelReader; no new runtime library or
   `javafx-swing` dependency is required, so installed apps can use the jar-only updater.
 
@@ -462,6 +541,16 @@ credentials or custom provider addresses. To configure SMTP:
   `MapRepository.saveWorldState`; ordinary `save`/`update` keep the stored world fields so
   battle and terrain editors can't overwrite them. `MapRepository.delete` refuses the last
   world map and removes pins pointing at a deleted map.
+- `LiveMapDrafts` holds one JavaFX-thread-owned mutable map per campaign/map ID, retains dirty
+  drafts after navigation, shares a checked save baseline, and blocks supported in-process map
+  writes (except recovery copies), joined-session hydration, sync, import, restore and action undo
+  until drafts close. Battle registers a save hook
+  for initiative and sheet sync. Either window saves the complete draft. Rewind keeps its normal
+  creature snapshot semantics and explicitly warns about editor token changes.
+  Drafts are memory-only. External processes and older app instances do not participate in the
+  guard; revision checks reject observed changes, but cannot atomically exclude an uncooperative
+  writer between the final check and replacement. Do not enable online map publication on the
+  strength of this in-process guard.
 - Every location map belongs to a world map: `MapCreationDialog` requires a world map and a
   free square and calls `WorldMaps.createLocation` (nothing is saved if pinning fails). When
   `ensure()` creates or promotes the first world map (the upgrade), it `autoPlace`s every
@@ -525,6 +614,9 @@ credentials or custom provider addresses. To configure SMTP:
   confirmation that other Almerion/Git processes using this campaign have stopped. It runs
   on the sync executor, moves the lock into `.git/almerion-lock-backups/`, then retries a
   full sync. It does not delete the index or campaign files; a failed backup leaves the lock.
+  The service also uses an OS-released per-repository guard to reject overlapping jobs
+  from updated Almerion instances. This does not replace Git's own index lock or coordinate
+  with external Git tools.
 - Sync-manager actions live in a wrapping FlowPane instead of a crowded dialog button bar,
   so translated captions remain fully visible.
 - `ManualFiles.prepare` runs before every staging pass. Files strictly larger than
@@ -603,7 +695,7 @@ credentials or custom provider addresses. To configure SMTP:
   No separate history branch.
   Uploaded pictures use campaign-relative `images/upgrades` paths. The generic entity form
   intentionally hides tree definitions and earned ledgers to avoid bypassing validation.
-  Player profiles are read-only; mechanical selection remains GM-controlled.
+  Player profiles are read-only; player level-up proposals require host validation and GM approval.
 - Targeted tests: `UpgradeRulesTest`, `UpgradeTreeViewTest`, `BundledCampaignDataTest`,
   `RulesTest`, `FeatureRulesTest`, `SheetValuesTest`, `SessionSnapshotTest`.
 
@@ -626,6 +718,31 @@ Encore consumes only its giver's marker, requires conscious participants and mis
 and heals proficiency without refunding Inspiration. Throws are manual counters, not
 automated attacks or movement. Targeted coverage: `PersonalFeaturesTest`.
 
+### Player level-up proposals
+
+`UpgradeRequests` validates detached, campaign-schema-aware drafts against current class
+trees. Ability allocation is +2 at standard ASI levels (including fighter 6/14 and rogue 10),
+capped at 20; tree rewards still follow the GM's definitions. Proposals cannot set arbitrary
+HP, resources, XP or spells. Existing manual skill bonuses are preserved.
+
+LAN `/api/chat` and the existing encrypted Firebase chat relay carry `upgrade-options`,
+`upgrade-submit`, `upgrade-accept` and `upgrade-decline` commands. Identity comes from the
+authenticated connection, never the payload. Only the GM may decide requests.
+No new public Firebase path or rules deployment is needed.
+
+The host persists `upgrade-requests.json` outside player snapshots. Acceptance journals an
+`applying` decision before saving the character; the new unlock's `sourceRequestId` is the
+receipt used to recover interrupted approvals without granting rewards twice.
+`JsonRepository.updateIfUnchanged` protects concurrent HP/XP changes, and normal saves
+reject stale editors that would erase approval receipts. Character/class-tree revision
+checks reject stale proposals; declined requests never write the roster.
+
+`UpgradeRequestsUi` provides desktop proposals, editable GM review and inbox badges.
+The mobile sheet uses the same server-calculated options and preserves its form while
+chat/sheet polling continues. Approved changes reach LAN sheets through the existing
+watcher; desktop GM approval also republishes a running internet session's player snapshot.
+Coverage: `UpgradeRequestsTest`, `UpgradeRequestsUiTest`, `LanSessionServerTest`.
+
 ### Hosting sessions
 
 - **📡 Host Session** (`ui/scenes/OnlineSessionScene`) has a local-network card and an
@@ -645,6 +762,19 @@ automated attacks or movement. Targeted coverage: `PersonalFeaturesTest`.
   catalogues them. They are translated on the server with `UiTranslator.text` and served by
   `/api/info`. Keep visible text out of `sheet.html` and add it to `LABELS` instead.
 - Tests: `LanSessionServerTest`, `SessionSnapshotTest`.
+
+### Web companion (live maps for players)
+
+- `com.dnd.web` holds an opt-in HTTP and SSE server. It has no JavaFX dependency, so a later headless `--host` mode can reuse it.
+  - It binds to `127.0.0.1:8787` and is exposed through a user-run Cloudflare tunnel.
+  - Players log in with a single-use nonce they write to `companionLogins` under their own Firebase sign-in; their ID token never reaches the host. The record's `hostUrl` must equal the live `companionHost/url`. It streams per-character, visible-only map projections.
+  - It serves no pages or Firebase config: sign-in and the player client live on one fixed web origin (`CompanionHosting.webOrigin`, default `https://<projectId>.web.app`, override `-Ddnd.companion.webOrigin`), and CORS allows only that origin, without credentials.
+- The UI is `ui/scenes/WebCompanionWindow`, reached from **DM menu → 🌐 Live maps on the web**.
+  - Hosting is allowed only for app admins (`hostingAdmins`) or when `hostingPolicy/anyGm` is set. The Firebase rules enforce this.
+  - The server stops when the app closes or the campaign changes (`CompanionHost.stopUnlessFor`).
+- The contract, hosting setup and policies are in `Documentation/web-companion-server.md`.
+- Tests: `CompanionServerTest`, `CompanionPartsTest`, and the emulator `cloud-rules.mjs`.
+  - `SyntheticCompanionServer` (test scope) runs a synthetic server for web-client interop testing.
 
 ---
 
@@ -669,11 +799,16 @@ automated attacks or movement. Targeted coverage: `PersonalFeaturesTest`.
 ## 9. Publishing a release and self-update
 
 1. Bump `<version>` in `pom.xml`.
-2. Build the installer (see above).
-3. Create a GitHub release tagged `v<version>` and attach **both** the `.exe` and
+2. Write user-facing UTF-8 notes in `src/main/resources/patch-notes/<version>.txt` for
+   that exact version. Describe only changes actually included in the release. Maven's
+   validate phase rejects missing or blank notes, including when tests are skipped.
+3. Build the installer (see above). Its version must match `pom.xml`.
+4. Create a GitHub release tagged `v<version>` and attach **both** the `.exe` and
    `almerion.jar`.
 
 Installed apps check the latest release on start and ignore drafts and pre-releases.
+On the first launch of each packaged version, its bundled notes appear once; acknowledgement
+is stored locally under the app data folder. Fresh installations also see the current notes.
 
 - If only the jar is needed, they download it into `app\`, verify it, and switch on restart.
 - Old installs look for the asset by its old name, find none, and are offered the installer.

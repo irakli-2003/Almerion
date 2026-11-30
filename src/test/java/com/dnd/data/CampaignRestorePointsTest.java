@@ -40,27 +40,64 @@ public class CampaignRestorePointsTest {
         assertEquals("machine credential fixture", Files.readString(git.resolve("config")));
     }
 
-    @Test public void retainsExactlyLatestTwentyAndRejectsChangedSource() throws Exception {
+    @Test public void retainsExactlyLatestThreeAndRejectsChangedSource() throws Exception {
         Path campaign = temp.newFolder("campaign").toPath();
         Path file = campaign.resolve("notes.txt");
         Files.writeString(file, "notes");
         var points = new CampaignRestorePoints(temp.newFolder("device").toPath(), campaign);
-        for (int i = 0; i < 22; i++) points.capture("Snapshot " + i);
-        assertEquals(20, points.list().size());
-        assertEquals("Snapshot 21", points.list().getFirst().reason());
-        assertEquals("Snapshot 2", points.list().getLast().reason());
+        for (int i = 0; i < 5; i++) points.capture("Snapshot " + i);
+        assertEquals(List.of("Snapshot 4", "Snapshot 3", "Snapshot 2"),
+            points.list().stream().map(CampaignRestorePoints.Point::reason).toList());
         var plan = points.plan(points.list().getFirst().id());
         Files.writeString(file, "Changed after preview");
         assertThrows(IOException.class, () -> points.restore(plan, List.of("notes.txt"), null));
         assertEquals("Changed after preview", Files.readString(file));
-        assertEquals(20, points.list().size());
+        assertEquals(3, points.list().size());
         assertThrows(IllegalArgumentException.class, () -> points.plan("../another-campaign"));
         assertThrows(IllegalArgumentException.class, () -> new CampaignRestorePoints(campaign.resolve("backups"), campaign));
         String oldest = points.list().getLast().id();
         points.restore(points.plan(oldest), List.of("notes.txt"), null);
         assertEquals("notes", Files.readString(file));
-        assertEquals(20, points.list().size());
+        assertEquals(3, points.list().size());
         assertFalse(points.list().stream().anyMatch(point -> point.id().equals(oldest)));
+    }
+
+    @Test public void startupCleanupTrimsLegacyStoresWithoutCapturingOrTouchingCampaignFiles() throws Exception {
+        Path device = temp.newFolder("device").toPath();
+        Path live = temp.newFolder("live").toPath();
+        Path deleted = temp.newFolder("deleted").toPath();
+        Files.writeString(live.resolve("notes.txt"), "Keep my current notes");
+        var livePoints = new CampaignRestorePoints(device, live);
+        var deletedPoints = new CampaignRestorePoints(device, deleted);
+        var livePoint = livePoints.capture("Live");
+        var deletedPoint = deletedPoints.capture("Deleted");
+        for (var point : List.of(livePoint, deletedPoint)) {
+            Path store = device.resolve(StorylineDrafts.hash(point.campaignId()));
+            Path original = store.resolve(point.id() + ".point");
+            for (int i = 1; i < 20; i++) {
+                long timestamp = point.createdAt() - i;
+                String id = timestamp + "-" + java.util.UUID.randomUUID();
+                Path legacy = Files.createDirectory(store.resolve(id + ".point"));
+                Files.copy(original.resolve("campaign.zip"), legacy.resolve("campaign.zip"));
+                var metadata = new CampaignRestorePoints.Point(1, id, timestamp, "Legacy " + i,
+                    point.campaignPath(), point.campaignId(), point.name(), null);
+                JsonMappers.create().writeValue(legacy.resolve("point.json").toFile(), metadata);
+            }
+        }
+        Files.delete(deleted.resolve(CampaignMeta.FILE_NAME));
+        Files.delete(deleted);
+        Path unrelated = Files.writeString(device.resolve("keep.txt"), "Keep");
+
+        CampaignRestorePoints.enforceDeviceRetention(device);
+        CampaignRestorePoints.enforceDeviceRetention(device);
+
+        assertEquals(List.of("Live", "Legacy 1", "Legacy 2"),
+            livePoints.list().stream().map(CampaignRestorePoints.Point::reason).toList());
+        assertEquals(List.of("Deleted", "Legacy 1", "Legacy 2"),
+            deletedPoints.list().stream().map(CampaignRestorePoints.Point::reason).toList());
+        assertEquals("Keep my current notes", Files.readString(live.resolve("notes.txt")));
+        assertEquals("Keep", Files.readString(unrelated));
+        assertFalse(Files.exists(deleted));
     }
 
     @Test public void missingCampaignRestoresIdentityWithoutRestoringGitInternals() throws Exception {

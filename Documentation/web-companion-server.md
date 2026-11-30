@@ -53,7 +53,8 @@ The desktop also checks the gate (`CompanionHosting.requireMayHost`) before it s
 - **Epochs.** `memberEpochs/<campaignId>/<accountKey>` is a never-deletable counter, committed in `2db063e`. It goes up with every join or accept.
   - A grant is valid only while the member's current `campaigns/<id>/members/<key>.epoch` equals the grant's epoch.
   - So a member who is removed and later re-added needs a fresh grant. This also holds if the member node or the whole campaign was deleted and recreated.
-  - Before granting, the window calls `CampaignDirectory.ensureEpoch` so that members who joined before epochs existed get one.
+  - **Epoch is optional for compatibility with 1.4.6 clients**, which create members (campaign create, invite accept, application accept) and rewrite them on role changes without `epoch`. Such a member, or one whose epoch a 1.4.6 role change stripped, fails closed: no companion login (needs `epoch ≥ 1`) and no grant matches. An epoch can be added only through the ledger, as exactly ledger+1, so old grants never revive.
+  - Before granting, the window calls `CampaignDirectory.ensureEpoch`, which stamps ledger+1 on members without an epoch (legacy or 1.4.6 joins).
 - **Character id policy.**
   - Grants are keyed by the character's stable id.
   - If a character is deleted or its id changes, `retainCharacters` drops the grant within about 10 s, and any open stream closes with `closed: character`.

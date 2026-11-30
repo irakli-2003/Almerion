@@ -186,9 +186,6 @@ const stale = { ...rejoin, "campaigns/campaign/members/stranger": member("strang
 delete stale["memberEpochs/campaign/stranger"];
 await denied(patch(stranger, stale));
 await denied(patch(stranger, { ...stale, "memberEpochs/campaign/stranger": 2 }));
-const withoutEpoch = { ...rejoin, "campaigns/campaign/members/stranger": { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() } };
-delete withoutEpoch["memberEpochs/campaign/stranger"];
-await denied(patch(stranger, withoutEpoch));
 await denied(patch(stranger, { ...rejoin, "campaigns/campaign/members/stranger": member("stranger", "PLAYER", 4),
   "memberEpochs/campaign/stranger": 4 }));
 const raced = await Promise.all([patch(stranger, rejoin), patch(stranger, rejoin)]);
@@ -199,12 +196,16 @@ await denied(set(owner, epochPath("stranger"), 4));
 await denied(set(owner, epochPath("stranger"), null));
 await denied(set(owner, `${root}/memberEpochs/campaign`, null));
 await denied(set(owner, `${root}/campaigns/campaign/members/stranger/epoch`, 9));
-await denied(set(owner, `${root}/campaigns/campaign/members/stranger`, { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() }));
-await denied(set(dm, `${root}/campaigns/campaign/members/stranger/epoch`, null));
 await ok(set(owner, `${root}/campaigns/campaign/members/stranger`, member("stranger", "PLAYER", 3)));
+// A 1.4.6 client rewrites the whole member without its epoch (setRole): allowed, but it fails closed.
+await ok(set(owner, `${root}/campaigns/campaign/members/stranger`, { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() }));
+await denied(set(owner, `${root}/campaigns/campaign/members/stranger`, member("stranger", "PLAYER", 3)));
+await denied(patch(dm, { "campaigns/campaign/members/stranger/epoch": 3, "memberEpochs/campaign/stranger": 3 }));
+await denied(patch(dm, { "campaigns/campaign/members/stranger/epoch": 5, "memberEpochs/campaign/stranger": 5 }));
+await ok(patch(dm, { "campaigns/campaign/members/stranger/epoch": 4, "memberEpochs/campaign/stranger": 4 }));
 await ok(patch(stranger, { "campaigns/campaign/members/stranger": null, "userCampaigns/stranger/campaign": null }));
 await denied(set(stranger, epochPath("stranger"), null));
-assert.equal(await ledgerOf("stranger"), 3, "leaving keeps the ledger");
+assert.equal(await ledgerOf("stranger"), 4, "leaving keeps the ledger");
 // Memberships created before epochs existed can be stamped once, by a GM, through the ledger.
 await ok(set("admin", `${root}/campaigns/campaign/members/legacy`, { username: "legacy", role: "PLAYER", joinedAtMillis: 1 }));
 await ok(set(owner, `${root}/campaigns/campaign/members/legacy/role`, "PLAYER"));
@@ -219,6 +220,12 @@ const scratch = { id: "scratch", name: "Scratch", author: "owner" };
 const scratchCampaign = (epoch) => ({ ...scratch, authorKey: "owner", joinCode: "XYZ234", members: { owner: member("owner", "DM", epoch) } });
 const createScratch = (epoch) => patch(owner, { "campaigns/scratch": scratchCampaign(epoch), "joinCodes/XYZ234": scratch,
   "userCampaigns/owner/scratch": "DM", "memberEpochs/scratch/owner": epoch });
+// A 1.4.6 client creates campaigns without epochs; allowed, and the ledger stays untouched.
+const legacyOwner = { username: "owner", role: "DM", joinedAtMillis: Date.now() };
+await ok(patch(owner, { "campaigns/scratch": { ...scratch, authorKey: "owner", joinCode: "XYZ234", members: { owner: legacyOwner } },
+  "joinCodes/XYZ234": scratch, "userCampaigns/owner/scratch": "DM" }));
+assert.equal(await ledgerOf("owner", "scratch"), 0);
+await ok(patch(owner, { "campaigns/scratch": null, "joinCodes/XYZ234": null, "userCampaigns/owner/scratch": null }));
 await ok(createScratch(1));
 await ok(patch(owner, { "campaigns/scratch": null, "joinCodes/XYZ234": null, "userCampaigns/owner/scratch": null }));
 assert.equal(await ledgerOf("owner", "scratch"), 1);
@@ -291,6 +298,19 @@ await denied(set(owner, loginPath(), login()));
 await ok(set(owner, loginPath(), null));
 await ok(set(player, loginPath(), login()));
 await ok(set(player, loginPath(), null));
+// A 1.4.6 invite accept writes no epoch: allowed, but locked out of the companion until a GM stamps ledger+1.
+await ok(set(dm, `${root}/${incoming}`, directed("codm", "PLAYER")));
+await ok(patch(stranger, { "campaigns/campaign/members/stranger": { username: "stranger", role: "PLAYER", joinedAtMillis: Date.now() },
+  "userCampaigns/stranger/campaign": "PLAYER", "campaigns/campaign/applications/stranger": null,
+  "userApplications/stranger/campaign": null, [incoming]: null }));
+assert.equal(await ledgerOf("stranger"), 4);
+await denied(set(stranger, loginPath("stranger"), login()));
+await denied(patch(dm, { "campaigns/campaign/members/stranger/epoch": 4, "memberEpochs/campaign/stranger": 4 }));
+await denied(patch(dm, { "campaigns/campaign/members/stranger/epoch": 6, "memberEpochs/campaign/stranger": 6 }));
+await ok(patch(dm, { "campaigns/campaign/members/stranger/epoch": 5, "memberEpochs/campaign/stranger": 5 }));
+await ok(set(stranger, loginPath("stranger"), login()));
+await ok(set(stranger, loginPath("stranger"), null));
+await ok(patch(stranger, { "campaigns/campaign/members/stranger": null, "userCampaigns/stranger/campaign": null }));
 await ok(set(owner, hostPath, null));
 await denied(set(player, loginPath(), login()));
 await ok(set("admin", `${root}/hostingAdmins/owner`, null));

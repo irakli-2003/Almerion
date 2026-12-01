@@ -2,7 +2,6 @@ package com.dnd.data;
 
 import com.dnd.cli.storage.CampaignStorage;
 import com.dnd.cloud.CampaignMeta;
-import com.dnd.sync.ManualFiles;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -53,25 +52,48 @@ public class CampaignArchiveTest {
         assertEquals("Session text and private campaign content", Files.readString(imported.campaign().resolve("story.txt")));
     }
 
-    @Test public void fullExportIncludesLargeAssetsIdentityAndNestedContentButNoGitInternals() throws Exception {
+    @Test public void completeImportRejectsAnOversizedFileWithoutChangingAnyCampaign() throws Exception {
         Path root = source("campaign"), zip = temp.getRoot().toPath().resolve("campaign.zip");
+        CampaignStorage existingDevice = storage("existing-device");
+        CampaignArchive.exportCampaign(root, zip);
+        var existing = CampaignArchive.importCampaign(existingDevice, zip).campaign();
+        Files.writeString(root.resolve("new.txt"), "Must not be partially imported");
         Files.createDirectories(root.resolve(".git"));
         Files.writeString(root.resolve(".git").resolve("config"), "machine-specific");
         Files.createDirectories(root.resolve("music"));
         try (RandomAccessFile file = new RandomAccessFile(root.resolve("music").resolve("theme.mp3").toFile(), "rw")) {
-            file.setLength(ManualFiles.MAX_GIT_BYTES + 1);
+            file.setLength(104_857_601L);
         }
         CampaignArchive.exportCampaign(root, zip);
         try (ZipFile file = new ZipFile(zip.toFile())) {
             assertNull(file.getEntry("campaign/.git/config"));
-            assertEquals(ManualFiles.MAX_GIT_BYTES + 1, file.getEntry("campaign/music/theme.mp3").getSize());
+            assertEquals(104_857_601L, file.getEntry("campaign/music/theme.mp3").getSize());
         }
+        var error = assertThrows(CampaignFileLimit.TooLargeException.class,
+            () -> CampaignArchive.inspectForImport(zip));
+        assertTrue(error.getMessage().contains("music/theme.mp3"));
+        assertTrue(error.getMessage().contains("100 MiB"));
+        assertEquals(CampaignMeta.idOf(root).orElseThrow(), CampaignArchive.inspect(zip).campaignId());
+
+        CampaignStorage newDevice = storage("new-device");
+        assertThrows(CampaignFileLimit.TooLargeException.class, () -> CampaignArchive.importCampaign(newDevice, zip));
+        assertTrue(newDevice.listCustomCampaigns().isEmpty());
+        assertThrows(CampaignFileLimit.TooLargeException.class, () -> CampaignArchive.importCampaign(existingDevice, zip));
+        assertEquals("[\"NPC\"]", Files.readString(existing.resolve("world").resolve("npcs.json")));
+        assertFalse(Files.exists(existing.resolve("new.txt")));
+        assertFalse(Files.exists(existing.resolve("music").resolve("theme.mp3")));
+    }
+
+    @Test public void completeImportAcceptsAnExactLimitFileInALargerZip() throws Exception {
+        Path root = source("campaign"), zip = temp.getRoot().toPath().resolve("campaign.zip");
+        Files.createDirectories(root.resolve("music"));
+        try (RandomAccessFile file = new RandomAccessFile(root.resolve("music").resolve("theme.mp3").toFile(), "rw")) {
+            file.setLength(104_857_600L);
+        }
+        CampaignArchive.captureAvailableFiles(root, zip);
+        assertTrue(Files.size(zip) > 104_857_600L);
         var result = CampaignArchive.importCampaign(storage("other-device"), zip);
-        assertEquals(CampaignMeta.idOf(root), CampaignMeta.idOf(result.campaign()));
-        assertEquals("[\"NPC\"]", Files.readString(result.campaign().resolve("world").resolve("npcs.json")));
-        assertEquals(ManualFiles.hash(root.resolve("music").resolve("theme.mp3")),
-            ManualFiles.hash(result.campaign().resolve("music").resolve("theme.mp3")));
-        assertFalse(Files.exists(result.campaign().resolve(".git")));
+        assertEquals(104_857_600L, Files.size(result.campaign().resolve("music").resolve("theme.mp3")));
     }
 
     @Test public void newerImportsUpdateSameIdDespiteRenamingAndKeepLocalOnlyAndNewerFiles() throws Exception {

@@ -322,11 +322,12 @@ GitHub sign-in from this computer. Your sign-in is stored only on this computer 
 your Windows user) and is never put into a campaign folder.
 
 **File size limit:** Almerion accepts up to **100 MiB per file** when adding campaign assets,
-regardless of file type. This also applies to audio downloaded from links.
+regardless of file type. This also applies to audio downloaded from links and to each file
+inside a complete campaign import, not to the total size of the ZIP.
 
-**Existing oversized files:** files larger than **100 MiB** already on disk (including those
-restored from a complete campaign export) stay in your campaign folder but are excluded before
-Git staging/upload. A small checksummed manifest syncs instead.
+**Existing oversized files:** files larger than **100 MiB** already on disk stay in your
+campaign folder but are excluded before Git staging/upload. A small checksummed manifest syncs
+instead. Use the manual transfer below to recover files already listed in a campaign's manifest.
 After syncing, Almerion lists files that were not uploaded, or are missing/different on this
 device. Choose **Ignore and Continue** to leave them alone, or **Copy Files to Folder…** to
 create one new transfer folder in a location you choose (Desktop by default). Keep that folder's
@@ -357,6 +358,8 @@ are included; links that were never downloaded remain links.
 If the campaign's transfer manifest lists missing/different files, import their verified copies
 first so the complete export does not silently omit known assets.
 
+Import rejects the whole ZIP if any file inside exceeds 100 MiB. Keep older oversized exports
+as backups or reduce those files in the source campaign and export again before importing.
 Import identifies the campaign by its ID, even after a folder rename. If it already exists,
 missing files are added and newer imported files replace older local files; local-only content
 and newer/equally dated local versions are kept. This is a **file-level merge**, not a merge of

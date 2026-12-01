@@ -83,7 +83,7 @@ public class CampaignRepoTest {
         try {
             var direct = repo(root).sync();
             assertEquals(CampaignRepo.Outcome.FAILED, direct.outcome());
-            assertTrue(direct.message().contains("live map"));
+            assertTrue(direct.message(), direct.message().contains("\"Unsaved map\""));
             var ran = new java.util.concurrent.atomic.AtomicBoolean();
             var queued = CampaignSyncService.withCampaignLock(root, () -> {
                 ran.set(true);
@@ -95,6 +95,33 @@ public class CampaignRepoTest {
             draft.save();
             draft.release();
         }
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).sync().outcome());
+    }
+
+    @Test public void submittedSyncWaitsForMapClosedWithUnsavedChanges() throws Exception {
+        Path root = campaign("retained-draft");
+        var repos = new com.dnd.data.CampaignRepositories(root);
+        repos.maps().add(new com.dnd.model.world.map.GameMap("map", "Map", 2, 2));
+        assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).connect(remote).outcome());
+        var draft = com.dnd.data.LiveMapDrafts.acquire(repos, "map", "the Map Editor");
+        draft.map().setName("Abandoned map");
+        draft.release("the Map Editor");
+        try {
+            assertTrue(com.dnd.data.LiveMapDrafts.hasOpen(root));
+            var service = new CampaignSyncService(new com.dnd.github.GitHubLink(
+                new com.dnd.github.TokenStore(temp.getRoot().toPath().resolve("token.bin"), com.dnd.github.TokenStore.NONE),
+                (method, url, headers, body) -> { throw new java.io.IOException("offline"); },
+                new com.dnd.github.GitHubConfig("test")));
+            var result = service.syncNow(root).get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(CampaignRepo.Outcome.FAILED, result.outcome());
+            var status = service.status(root).orElseThrow();
+            assertEquals(CampaignSyncService.State.WAITING, status.state());
+            assertTrue(status.message(), status.message().contains("\"Abandoned map\" — closed with unsaved changes"));
+            assertFalse(service.isQueued(root));
+        } finally {
+            com.dnd.data.LiveMapDrafts.discardClosed(root);
+        }
+        assertFalse(com.dnd.data.LiveMapDrafts.hasOpen(root));
         assertEquals(CampaignRepo.Outcome.SYNCED, repo(root).sync().outcome());
     }
 

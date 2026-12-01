@@ -744,6 +744,8 @@ final class GitHubSyncUi {
                 // Fetch again so the choices reflect GitHub as it is now.
                 service.syncNow(folder).thenAccept(result -> Platform.runLater(() -> showResult(owner,
                     String.valueOf(folder.getFileName()), folder, result, () -> { })));
+            } else if (status.state() == CampaignSyncService.State.WAITING) {
+                showOpenMaps(owner, folder);
             } else if (status.state() == CampaignSyncService.State.ERROR) {
                 manageSynced(owner, String.valueOf(folder.getFileName()), folder, () -> { });
             } else {
@@ -763,6 +765,31 @@ final class GitHubSyncUi {
             }
         }, error -> { });
         return badge;
+    }
+
+    /** Explains which maps hold automatic sync back, and lets the GM drop edits of maps no longer open. */
+    private static void showOpenMaps(BaseScene owner, Path folder) {
+        if (!com.dnd.data.LiveMapDrafts.hasOpen(folder)) {
+            CampaignSyncService.shared().syncNow(folder);
+            owner.showInfo("GitHub sync", "The maps are closed now. Syncing with GitHub...");
+            return;
+        }
+        java.util.List<String> maps = com.dnd.data.LiveMapDrafts.describe(folder);
+        boolean closed = maps.stream().anyMatch(line -> line.contains("closed with unsaved changes"));
+        ButtonType discard = new ButtonType("Discard closed map changes");
+        Alert alert = new Alert(Alert.AlertType.INFORMATION, "", closed
+            ? new ButtonType[] {discard, ButtonType.CLOSE} : new ButtonType[] {ButtonType.CLOSE});
+        alert.setTitle("GitHub sync");
+        alert.setHeaderText("Sync waits for these maps");
+        alert.setContentText(String.join("\n", maps) + "\n\n" + com.dnd.ui.i18n.UiTranslator.text(closed
+            ? "Maps marked \"closed with unsaved changes\" were left without saving. Open them in the Map Editor and save, "
+                + "or discard those changes. Sync continues by itself once every map is saved and closed."
+            : "Sync continues by itself once every map is saved and closed."));
+        owner.styleDialog(alert);
+        if (alert.showAndWait().orElse(ButtonType.CLOSE) == discard) {
+            com.dnd.data.LiveMapDrafts.discardClosed(folder);
+            if (!com.dnd.data.LiveMapDrafts.hasOpen(folder)) CampaignSyncService.shared().syncNow(folder);
+        }
     }
 
     private static void apply(Label badge, CampaignSyncService.Status status) {
@@ -789,6 +816,11 @@ final class GitHubSyncUi {
             case ERROR -> {
                 badge.setText("⚠ Sync problem");
                 badge.getStyleClass().setAll("label", "error-label");
+            }
+            case WAITING -> {
+                badge.setText(status.message().contains("closed with unsaved changes")
+                    ? "⏸ Sync waits: unsaved map changes" : "⏸ Sync waits for open maps");
+                badge.getStyleClass().setAll("label", "body-label");
             }
         }
     }

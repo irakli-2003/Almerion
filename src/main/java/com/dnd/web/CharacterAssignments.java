@@ -113,6 +113,32 @@ public final class CharacterAssignments {
         if (changed) notifyListeners();
     }
 
+    /**
+     * Makes the grants match the campaign's character links exactly: each member (by account key,
+     * with its current epoch) may watch the characters linked to it, and nothing else. Unchanged
+     * grants keep their original timestamps. True when the grants changed.
+     */
+    public boolean matchLinks(java.util.Map<String, Long> epochs, java.util.Map<String, ? extends Collection<String>> links,
+                              String grantedBy) {
+        boolean changed;
+        synchronized (this) {
+            reloadIfChanged();
+            List<Grant> next = new ArrayList<>();
+            links.forEach((accountKey, characters) -> {
+                Long epoch = epochs.get(accountKey);
+                if (epoch == null || epoch < 1) return;
+                characters.stream().filter(Objects::nonNull).distinct().limit(MAX_PER_ACCOUNT).forEach(id -> next.add(
+                    grants.stream().filter(g -> g.accountKey().equals(accountKey) && g.epoch() == epoch
+                            && g.characterId().equals(id)).findFirst()
+                        .orElseGet(() -> new Grant(accountKey, epoch, id, grantedBy, System.currentTimeMillis()))));
+            });
+            changed = !Set.copyOf(next).equals(Set.copyOf(grants));
+            if (changed) write(next);
+        }
+        if (changed) notifyListeners();
+        return changed;
+    }
+
     /** Drops grants whose character is gone from a successfully loaded character list. */
     public void retainCharacters(Collection<String> existing) {
         Set<String> keep = Set.copyOf(existing);

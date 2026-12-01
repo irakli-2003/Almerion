@@ -82,6 +82,7 @@ public final class GitHubSyncProgress extends HBox {
                     case OFFLINE -> "Offline";
                     case CONFLICT -> "Sync conflict";
                     case ERROR -> "Sync failed";
+                    case WAITING -> "Sync waits for open maps";
                     case SYNCING -> "";
                 };
                 label.setText(UiTranslator.text(text));

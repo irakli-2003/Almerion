@@ -273,6 +273,8 @@ final class StorylineEditorWindow {
                 toolButton("Notes", "Campaign-wide scratch notes shared by every session file", this::openNotes)),
             toolGroup("🎵 MUSIC", buildMusicControls()),
             toolGroup("☻ PLAYERS",
+                toolButton("📡 Host Session", "Open Host Session in the main window: local network, internet and live web maps",
+                    () -> owner.uiSession.getRouter().showInMainWindow(com.dnd.ui.SceneType.DM_ONLINE_SESSION)),
                 toolButton("Award XP", "Give a player character experience without leaving this file",
                     this::openAwardXp),
                 toolButton("Rest…", "Apply short or long rests to selected characters",

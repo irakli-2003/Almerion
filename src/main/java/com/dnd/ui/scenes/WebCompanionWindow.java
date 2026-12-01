@@ -48,6 +48,7 @@ import java.util.UUID;
  */
 public final class WebCompanionWindow {
     private static final Path SETTINGS = AppHome.resolve("data", "web-companion.properties");
+    private static final String HOLDER = "Live maps on the web (hosting)";
     private static Feed feed;
 
     private final BaseScene owner;
@@ -111,7 +112,7 @@ public final class WebCompanionWindow {
         VBox content = new VBox(16, owner.title("Live maps on the web"),
             owner.body("Players sign in on the Almerion website and follow, read only, what their character sees on "
                 + "your shared map. Hidden squares, hidden tokens, GM notes and the full map picture never leave this computer."),
-            hosting, owner.sectionLabel("Who may watch which character"), people,
+            hosting, owner.sectionLabel("Players and their characters"), people,
             owner.sectionLabel("Watching now"), viewers);
         content.setPadding(new Insets(20));
         ScrollPane scroll = new ScrollPane(content);
@@ -143,7 +144,7 @@ public final class WebCompanionWindow {
     private void renderHosting(String denied) {
         if (!mayHost) {
             hosting.getChildren().setAll(owner.body(denied.isEmpty() ? "Hosting isn't available." : denied),
-                owner.body("You can still choose which characters members may watch; they apply when hosting starts."));
+                owner.body("Players follow the characters linked to their account; this list updates on its own."));
             return;
         }
         Map<String, String> maps = new LinkedHashMap<>();
@@ -194,7 +195,7 @@ public final class WebCompanionWindow {
         own.setText(settings.getProperty("ownAddress", ""));
         TextField port = owner.textField("Port");
         port.setText(settings.getProperty("port", String.valueOf(CompanionServer.DEFAULT_PORT)));
-        VBox quick = new VBox(6, new HBox(8, cloudflared, locate, download), cloudflaredFound);
+        VBox quick = new VBox(6, new HBox(8, cloudflared, locate, download), cloudflaredFound, cloudflaredHelp());
         Runnable modeChanged = () -> {
             quick.setVisible(mode.getValue() == CompanionHost.TunnelMode.QUICK_TUNNEL);
             quick.setManaged(quick.isVisible());
@@ -261,7 +262,7 @@ public final class WebCompanionWindow {
             options, status -> Platform.runLater(this::renderStatus)), host -> {
             toggle.setDisable(false);
             try {
-                feed = new Feed(repos, host, mapId);
+                feed = new Feed(repos, host, mapId, user);
             } catch (RuntimeException e) {
                 stopHosting();
                 owner.showError("Couldn't share the map", e);
@@ -315,12 +316,8 @@ public final class WebCompanionWindow {
                 CompanionHost host = CompanionHost.current();
                 if (host != null) host.server().ifPresent(s -> s.disconnect(v.accountKey()));
             });
-            Button revoke = owner.dangerBtn("Revoke", () -> {
-                assignments.revoke(v.accountKey(), v.characterId());
-                reloadPeople();
-            });
             HBox row = new HBox(10, new Label(v.username() + " — " + names.getOrDefault(v.characterId(), "character")),
-                disconnect, revoke);
+                disconnect);
             row.setAlignment(Pos.CENTER_LEFT);
             viewers.getChildren().add(row);
         }
@@ -328,64 +325,89 @@ public final class WebCompanionWindow {
 
     // ── Assignments ─────────────────────────────────────────────────────────
 
+    /** Who follows which character on the web, worked out from the campaign's character links. */
+    record LinkedPeople(CampaignRecord record, List<PlayerCharacter> characters) { }
+
     private void reloadPeople() {
         people.getChildren().setAll(owner.body("Loading members..."));
-        owner.background(() -> CampaignDirectory.shared().find(campaignId).orElse(null), this::renderPeople,
+        owner.background(() -> syncLinks(repos, campaignId, user), this::renderPeople,
             error -> people.getChildren().setAll(owner.body(BaseScene.friendlyError(error))));
     }
 
-    private void renderPeople(CampaignRecord record) {
+    /**
+     * Grants each campaign member exactly the characters linked to their account (Campaign
+     * Members → Characters), so the GM never maps people by hand. Runs off the UI thread.
+     */
+    static LinkedPeople syncLinks(CampaignRepositories repos, String campaignId, String gm) {
+        CampaignRecord record = CampaignDirectory.shared().find(campaignId).orElse(null);
+        if (record == null || !record.isDm(gm)) return new LinkedPeople(record, List.of());
+        List<PlayerCharacter> characters = repos.players().list();
+        Map<String, List<String>> links = new LinkedHashMap<>();
+        Map<String, Long> epochs = new LinkedHashMap<>();
+        record.members.forEach((key, member) -> {
+            List<String> linked = characters.stream()
+                .filter(pc -> pc.getId() != null && pc.isOwnedBy(member.username)).map(PlayerCharacter::getId).toList();
+            if (linked.isEmpty()) return;
+            links.put(key, linked);
+            epochs.put(key, member.epoch != null ? member.epoch
+                : CampaignDirectory.shared().ensureEpoch(campaignId, gm, key));
+        });
+        CharacterAssignments.of(repos.campaignRoot()).matchLinks(epochs, links, CloudKeys.of(gm));
+        return new LinkedPeople(record, characters);
+    }
+
+    private void renderPeople(LinkedPeople linked) {
+        CampaignRecord record = linked.record();
         if (record == null) {
             people.getChildren().setAll(owner.body("This campaign isn't in the directory."));
             return;
         }
         if (!record.isDm(user)) {
-            people.getChildren().setAll(owner.body("Only a Game Master of this campaign can assign characters."));
+            people.getChildren().setAll(owner.body("Only a Game Master of this campaign can see who follows which character."));
             return;
         }
-        List<PlayerCharacter> characters;
-        try {
-            characters = repos.players().list();
-            assignments.retainCharacters(characters.stream().map(PlayerCharacter::getId).toList());
-        } catch (RuntimeException e) {
-            people.getChildren().setAll(owner.body("The characters couldn't be read: " + BaseScene.friendlyError(e)));
-            return;
-        }
-        people.getChildren().clear();
-        if (characters.isEmpty()) people.getChildren().add(owner.body("This campaign has no player characters yet."));
-        record.members.forEach((key, member) -> {
-            FlowPane boxes = new FlowPane(10, 6);
-            long epoch = member.epoch == null ? 0 : member.epoch;
-            for (PlayerCharacter pc : characters) {
-                CheckBox box = new CheckBox(pc.getName());
-                box.setSelected(epoch > 0 && assignments.allows(key, epoch, pc.getId()));
-                box.setOnAction(e -> assign(key, pc.getId(), box));
-                boxes.getChildren().add(box);
-            }
-            String role = member.role == CampaignRecord.Role.DM ? " (Game Master)" : "";
-            people.getChildren().add(new VBox(4, owner.sectionLabel(member.username + role), boxes));
-        });
-    }
-
-    private void assign(String memberKey, String characterId, CheckBox box) {
-        boolean grant = box.isSelected();
-        box.setDisable(true);
-        owner.background(() -> {
-            if (grant) {
-                long epoch = CampaignDirectory.shared().ensureEpoch(campaignId, user, memberKey);
-                assignments.grant(memberKey, epoch, characterId, CloudKeys.of(user));
-            } else {
-                assignments.revoke(memberKey, characterId);
-            }
-            return true;
-        }, ok -> box.setDisable(false), error -> {
-            box.setDisable(false);
-            box.setSelected(!grant);
-            owner.showError(grant ? "Couldn't assign the character" : "Couldn't revoke the character", error);
-        });
+        people.getChildren().setAll(owner.body("Each player automatically follows the characters linked to their account. "
+            + "To change who plays whom, open Campaign Members and use Characters beside the player."));
+        record.members.values().stream()
+            .sorted(java.util.Comparator.comparing(m -> m.username, String.CASE_INSENSITIVE_ORDER))
+            .forEach(member -> {
+                String names = linked.characters().stream().filter(pc -> pc.isOwnedBy(member.username))
+                    .map(pc -> pc.getName() == null || pc.getName().isBlank() ? pc.getId() : pc.getName())
+                    .collect(java.util.stream.Collectors.joining(", "));
+                String role = member.role == CampaignRecord.Role.DM
+                    ? " (" + com.dnd.ui.i18n.UiTranslator.text("Game Master") + ")" : "";
+                Label row = new Label(member.username + role + " — "
+                    + (names.isEmpty() ? com.dnd.ui.i18n.UiTranslator.text("no character linked") : names));
+                row.setWrapText(true);
+                people.getChildren().add(row);
+            });
+        people.getChildren().add(owner.btn("Refresh", this::reloadPeople));
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private TitledPane cloudflaredHelp() {
+        VBox steps = new VBox(6);
+        steps.setMaxWidth(600);
+        for (String line : List.of(
+            "cloudflared is Cloudflare's free tunnel program. It gives players a web link to this computer without "
+                + "changing your router.",
+            "1. Click \"Copy download link\" and open the link in your browser.",
+            "2. Under Windows, download the 64-bit file (cloudflared-windows-amd64.exe).",
+            "3. Save it in any folder you keep, for example Documents. It doesn't need installing.",
+            "4. Click \"Locate cloudflared…\" and choose the downloaded file.",
+            "5. When \"cloudflared found.\" appears, click \"Host live maps\".",
+            "If Windows asks whether to allow it on the network, choose Allow. Almerion starts and stops cloudflared "
+                + "for you; you never need to run it yourself.")) {
+            Label step = new Label(line);
+            step.setWrapText(true);
+            steps.getChildren().add(step);
+        }
+        TitledPane help = new TitledPane("How do I get cloudflared?", steps);
+        help.setExpanded(false);
+        help.setAnimated(false);
+        return help;
+    }
 
     private Map<String, String> characterNames() {
         Map<String, String> names = new LinkedHashMap<>();
@@ -471,11 +493,15 @@ public final class WebCompanionWindow {
         private final Object listenerKey = new Object();
         private Map<String, String> names = Map.of();
         private long namesLoadedAt;
+        private final String gm;
+        private final java.util.concurrent.atomic.AtomicBoolean syncing = new java.util.concurrent.atomic.AtomicBoolean();
+        private long linksSyncedAt;
 
-        Feed(CampaignRepositories repos, CompanionHost host, String mapId) {
+        Feed(CampaignRepositories repos, CompanionHost host, String mapId, String gm) {
             this.repos = repos;
             this.host = host;
-            this.draft = LiveMapDrafts.acquire(repos, mapId);
+            this.gm = gm;
+            this.draft = LiveMapDrafts.acquire(repos, mapId, HOLDER);
             draft.listen(listenerKey, this::refresh);
             timer = new Timeline(new KeyFrame(Duration.seconds(1), e -> refresh()));
             timer.setCycleCount(Timeline.INDEFINITE);
@@ -501,6 +527,21 @@ public final class WebCompanionWindow {
                 }
                 namesLoadedAt = now;
             }
+            if (now - linksSyncedAt > 30_000 && syncing.compareAndSet(false, true)) {
+                linksSyncedAt = now;
+                Thread sync = new Thread(() -> {
+                    try {
+                        syncLinks(repos, host.context().campaignId(), gm);
+                    } catch (RuntimeException e) {
+                        java.util.logging.Logger.getLogger(WebCompanionWindow.class.getName())
+                            .fine("Character links couldn't be refreshed: " + e.getClass().getSimpleName());
+                    } finally {
+                        syncing.set(false);
+                    }
+                }, "almerion-companion-links");
+                sync.setDaemon(true);
+                sync.start();
+            }
             List<String> assigned = host.assignments().all().stream().map(CharacterAssignments.Grant::characterId)
                 .distinct().toList();
             try {
@@ -514,7 +555,7 @@ public final class WebCompanionWindow {
         void stop() {
             timer.stop();
             draft.unlisten(listenerKey);
-            draft.release();
+            draft.release(HOLDER);
         }
     }
 }

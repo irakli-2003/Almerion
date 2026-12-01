@@ -59,6 +59,8 @@ public class SceneRouter {
         }
         if (!uiSession.isDm() && gmOnly(type)) type = SceneType.PLAYER_ONLINE_SESSION;
         SceneType target = type;
+        if (currentType == SceneType.MAP_EDITOR && target != SceneType.MAP_EDITOR
+                && !ReportUi.prepareLeave(stage.getScene())) return;
         if (isCampaignOpen() && !campaignScene(target)) {
             leaveCampaign(() -> show(target));
         } else {
@@ -118,13 +120,8 @@ public class SceneRouter {
             if ((needsSync || currentType == SceneType.MAP_EDITOR)
                     && !ReportUi.prepareCampaignClose(stage.getScene())) return;
             if (!(needsSync ? PlayerModeUi.closeSecondaryWindows(stage) : PlayerModeUi.closeBattleWindows())) return;
-            if (com.dnd.data.LiveMapDrafts.hasDirty(campaign)) {
-                notice("An unsaved map draft is retained. Reopen the map and save it before closing the campaign.");
-                return;
-            }
-            if (needsSync && com.dnd.data.LiveMapDrafts.hasOpen(campaign)) {
-                notice("Leave the map editor before closing this synced campaign.");
-                return;
+            if (com.dnd.data.LiveMapDrafts.hasDirty(campaign) || (needsSync && com.dnd.data.LiveMapDrafts.hasOpen(campaign))) {
+                if (!resolveOpenMaps(campaign, () -> leaveCampaign(leave))) return;
             }
             if (uiSession.hasBackgroundActions()) {
                 notice("Wait for pending campaign actions before closing. Then try again.");
@@ -172,6 +169,34 @@ public class SceneRouter {
         }));
     }
 
+    /**
+     * Names the maps that stop the campaign from closing. Maps no window has open any more can be
+     * discarded here; true when nothing is left in the way.
+     */
+    private boolean resolveOpenMaps(Path campaign, Runnable retry) {
+        String list = String.join("\n", com.dnd.data.LiveMapDrafts.describe(campaign));
+        boolean anyClosed = list.contains("closed with unsaved changes");
+        if (!anyClosed) {
+            notice(com.dnd.ui.i18n.UiTranslator.text("Save and close these maps before closing the campaign:")
+                + "\n" + list);
+            return false;
+        }
+        ButtonType discard = new ButtonType(com.dnd.ui.i18n.UiTranslator.text("Discard closed map changes"));
+        Alert alert = syncAlert(Alert.AlertType.WARNING, "");
+        alert.getButtonTypes().setAll(discard, ButtonType.CANCEL);
+        alert.setContentText(com.dnd.ui.i18n.UiTranslator.text(
+                "These maps have unsaved changes or are still open:") + "\n" + list + "\n\n"
+            + com.dnd.ui.i18n.UiTranslator.text(
+                "To keep changes, open the map in the Map Editor and save it. Discard drops the unsaved changes of maps that are no longer open."));
+        alert.setOnHidden(e -> {
+            if (alert.getResult() != discard) return;
+            com.dnd.data.LiveMapDrafts.discardClosed(campaign);
+            retry.run();
+        });
+        alert.show();
+        return false;
+    }
+
     private void notice(String message) {
         syncAlert(Alert.AlertType.WARNING, message).show();
     }
@@ -186,6 +211,25 @@ public class SceneRouter {
         if (css != null) alert.getDialogPane().getStylesheets().add(css.toExternalForm());
         alert.setContentText(com.dnd.ui.i18n.UiTranslator.text(message));
         return alert;
+    }
+
+    /**
+     * Shows a screen in the main window and brings it to the front, for buttons in separate
+     * windows (battle map, session text editor) that lead to a main-window screen.
+     */
+    public void showInMainWindow(SceneType type) {
+        if (currentType == SceneType.ENTITY_DETAIL && type != SceneType.ENTITY_DETAIL) {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, com.dnd.ui.i18n.UiTranslator.text(
+                "The main window is showing an editor. Leave it? Unsaved edits there are lost."), ButtonType.OK, ButtonType.CANCEL);
+            var css = SceneRouter.class.getResource("/com/dnd/ui/styles/dnd-theme.css");
+            if (css != null) confirm.getDialogPane().getStylesheets().add(css.toExternalForm());
+            confirm.setHeaderText(null);
+            if (confirm.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        }
+        goTo(type);
+        if (stage.isIconified()) stage.setIconified(false);
+        stage.show();
+        stage.toFront();
     }
 
     public void reload() {

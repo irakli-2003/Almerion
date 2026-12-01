@@ -1,8 +1,8 @@
 <#
   Builds the Windows installer: target\installer\Almerion-<version>.exe
 
-  The installer has a setup wizard (pick the install folder), adds a desktop shortcut and a
-  Start-menu entry, and bundles its own Java runtime, so the target PC needs nothing else.
+  The installer installs for the current Windows user only, adds a Start-menu entry and an
+  optional desktop shortcut for that user, and bundles its own Java runtime.
 
   It also writes target\installer\almerion.jar: attach it to the GitHub release next to
   the installer, and installed apps update themselves to that version on their next start.
@@ -33,7 +33,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
 $appName = "Almerion"
-$upgradeUuid = "4141426a-c9a8-4400-b1d5-fad1a8954174"  # never change: lets new versions replace old ones
+$upgradeUuid = "4141426a-c9a8-4400-b1d5-fad1a8954174"  # preserves in-place upgrades within the same install scope
 
 function Need($cmd, $hint) {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { throw "$cmd not found. $hint" }
@@ -110,7 +110,7 @@ $jpArgs = @(
 )
 if ($Type -eq "exe") {
     $jpArgs += @(
-        "--win-dir-chooser",
+        "--win-per-user-install",
         "--win-shortcut",
         "--win-shortcut-prompt",
         "--win-menu",

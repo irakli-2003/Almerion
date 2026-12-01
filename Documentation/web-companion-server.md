@@ -79,6 +79,7 @@ Basics:
 | `DELETE /session` | `Bearer <session token>` | `204` |
 | `GET /characters` | session | `{campaignId, characters:[{characterId, name, available}]}` |
 | `GET /characters/{characterId}/stream` | session | `text/event-stream` (see below) |
+| `GET /characters/{characterId}/poll[?cursor=<c>]` | session | `{cursor, events:[{event, data}]}` long poll (see *Long poll*) |
 | `GET /characters/{characterId}/tiles/{x}/{y}.png` | session | 48×48 PNG of one **currently visible** cell, `Cache-Control: private, no-store` |
 
 **Login (nonce, no ID token).** Fixes a token-replay risk: a Firebase ID token is valid for the whole project, so a host that received one could replay it to another host or to the RTDB REST API for up to an hour.
@@ -118,6 +119,8 @@ A request that carries an `Authorization` header is rejected with `400 bad_reque
 | 401 | `invalid_login` | Unknown, expired, replayed or mismatched nonce, or no matching login record |
 | 403 | `not_member`, `forbidden_origin` | Not a current member, or wrong origin |
 | 404 | `not_assigned`, `not_found` | No grant, or not visible |
+| 409 | `poll_busy` | Another poll on the same cursor is still waiting |
+| 410 | `stream_gone` | Unknown, expired, replaced or closed poll cursor; open a new one |
 | 413 | `payload_too_large` | Request body over 16 KiB |
 | 421 | — | Unknown `Host` |
 | 429 | `rate_limited` | Includes `Retry-After: 10` |
@@ -176,6 +179,17 @@ data: {"reason":"revoked"}
 - **`closed` reasons:**
   - `revoked`, `membership` and `character` are final. Stop and show the message.
   - `expired`: renew the session, then reconnect.
+
+### Long poll
+
+Cloudflare quick tunnels (`*.trycloudflare.com`) do not deliver Server-Sent Events, so players behind one never received a snapshot. The poll endpoint carries the same events over ordinary short requests. Clients should use it first; hosts before 1.5.0 answer `404 not_found`, and the client then falls back to `/stream`.
+
+- `GET /characters/{id}/poll` opens a view and returns at once with `{"cursor":"…","events":[…]}`. Each event is `{"event": name, "data": object}`; names and data are exactly the stream events above.
+- `GET /characters/{id}/poll?cursor=<cursor>` waits up to 20 s for the next events. An empty `events` array is the keep-alive; poll again straight away. Use a client timeout of at least 35 s.
+- A cursor is a random 32-character base64url handle bound to the session and character. Only one request per cursor may wait at a time (`409 poll_busy`).
+- A view not polled for 60 s is dropped. Opening a new view for the same character in the same session replaces the old one. Both, and a delivered `closed` event, make the cursor answer `410 stream_gone`: open a new view, which starts with a fresh snapshot.
+- Poll views count toward the stream limits. A response holds at most 4 MiB; remaining events wait for the next poll.
+- Apply the same ordering, status and `closed` rules as the stream.
 
 ### Tiles (map images)
 

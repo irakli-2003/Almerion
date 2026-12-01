@@ -130,6 +130,8 @@ public class MapEditorScene extends BaseScene {
 
     public MapEditorScene(UiSession uiSession) { super(uiSession); }
 
+    private static final String EDITOR = "the Map Editor";
+
     @Override
     public Scene build() {
         try {
@@ -137,7 +139,7 @@ public class MapEditorScene extends BaseScene {
         } catch (RuntimeException | Error failure) {
             if (draft != null) {
                 draft.unlisten(this);
-                draft.release();
+                draft.release(EDITOR);
                 draft = null;
             }
             throw failure;
@@ -146,7 +148,7 @@ public class MapEditorScene extends BaseScene {
 
     private Scene buildEditor() {
         repos = new CampaignRepositories(uiSession.campaignRoot());
-        draft = LiveMapDrafts.acquire(repos, uiSession.getActiveMapId());
+        draft = LiveMapDrafts.acquire(repos, uiSession.getActiveMapId(), EDITOR);
         map = draft == null ? null : draft.map();
 
         VBox root = new VBox(0);
@@ -266,7 +268,7 @@ public class MapEditorScene extends BaseScene {
         scene.windowProperty().addListener((obs, previous, current) -> {
             if (previous != null && current == null) {
                 draft.unlisten(this);
-                draft.release();
+                draft.release(EDITOR);
             }
         });
         scene.setOnKeyPressed(e -> {
@@ -2137,8 +2139,38 @@ public class MapEditorScene extends BaseScene {
         return confirmSaved("Save the shared map before closing the campaign.");
     }
 
+    private boolean discarding;
+
+    /** Leaving the editor with unsaved edits asks to save or discard them instead of keeping a hidden draft. */
+    @Override public boolean prepareLeave() {
+        if (draft == null || discarding || !draft.dirty()) return true;
+        ButtonType save = new ButtonType("Save map");
+        ButtonType discard = new ButtonType("Discard changes");
+        ButtonType stay = new ButtonType("Stay", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert alert = new Alert(Alert.AlertType.WARNING,
+            "\"" + map.getName() + "\" has unsaved changes. Save them before leaving the Map Editor?", save, discard, stay);
+        alert.setHeaderText("Unsaved map changes");
+        styleDialog(alert);
+        ButtonType choice = alert.showAndWait().orElse(stay);
+        if (choice == save) {
+            try {
+                draft.save();
+                return true;
+            } catch (Exception ex) {
+                showMapConflict(draft, ex);
+                return false;
+            }
+        }
+        if (choice == discard) {
+            discarding = true;
+            draft.discardOnRelease();
+            return true;
+        }
+        return false;
+    }
+
     private boolean confirmSaved(String message) {
-        if (draft == null || !draft.dirty()) return true;
+        if (draft == null || discarding || !draft.dirty()) return true;
         Alert alert = new Alert(Alert.AlertType.WARNING, message, ButtonType.OK);
         styleDialog(alert);
         alert.showAndWait();

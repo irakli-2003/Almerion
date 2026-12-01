@@ -146,6 +146,25 @@ public class CompanionPartsTest {
         assertTrue(new CharacterAssignments(file).all().isEmpty());
     }
 
+    @Test
+    public void matchLinksMirrorsCharacterOwnershipAndKeepsUnchangedGrants() throws Exception {
+        Path file = temp.getRoot().toPath().resolve("m").resolve("assignments.json");
+        CharacterAssignments a = new CharacterAssignments(file);
+        a.grant("alice", 1, "pc-1", "gm");
+        a.grant("bob", 1, "pc-old", "gm");
+        long kept = a.all().stream().filter(g -> g.characterId().equals("pc-1")).findFirst().orElseThrow().grantedAtMillis();
+        assertTrue(a.matchLinks(Map.of("alice", 1L, "bob", 1L, "carol", 2L),
+            Map.of("alice", List.of("pc-1", "pc-2"), "bob", List.of(), "carol", List.of("pc-3"), "nobody", List.of("pc-4")), "gm"));
+        assertTrue(a.allows("alice", 1, "pc-1"));
+        assertTrue(a.allows("alice", 1, "pc-2"));
+        assertFalse("unlinked characters are revoked", a.allows("bob", 1, "pc-old"));
+        assertTrue(a.allows("carol", 2, "pc-3"));
+        assertFalse("accounts without an epoch get nothing", a.all().stream().anyMatch(g -> g.characterId().equals("pc-4")));
+        assertEquals(kept, a.all().stream().filter(g -> g.characterId().equals("pc-1")).findFirst().orElseThrow().grantedAtMillis());
+        assertFalse("matching again changes nothing", a.matchLinks(Map.of("alice", 1L, "carol", 2L),
+            Map.of("alice", List.of("pc-2", "pc-1"), "carol", List.of("pc-3")), "gm"));
+    }
+
     // ── Hosting gate and helpers ────────────────────────────────────────────
 
     @Test

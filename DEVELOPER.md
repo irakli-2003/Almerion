@@ -790,9 +790,13 @@ Coverage: `UpgradeRequestsTest`, `UpgradeRequestsUiTest`, `LanSessionServerTest`
   `%LOCALAPPDATA%\wix314` if it's missing.
 - Output: `target\installer\Almerion-<version>.exe` and
   `almerion.jar` (the update payload).
-- The installer bundles a Java runtime, runs `com.dnd.boot.Launcher` with up to 2 GB of heap, and
-  adds a Start-menu group and an optional desktop shortcut.
-- **Never change the installer's upgrade UUID.** Windows relies on it to upgrade in place.
+- The installer bundles a Java runtime and runs `com.dnd.boot.Launcher` with up to 2 GB of heap.
+  It uses `--win-per-user-install` without a directory chooser so the app, Start-menu entry and
+  optional desktop shortcut stay in the installing account's profile.
+- **Never change the installer's upgrade UUID.** Windows relies on it to upgrade in place within
+  the same install scope. A per-user installer does not remove an older all-users installation.
+  `InstallScope` detects a running copy under Program Files and `InstallScopePrompt` shows a
+  startup notice with the switch steps until it is dismissed (`data/install-scope-notice-dismissed`).
 
 ---
 
@@ -812,7 +816,7 @@ is stored locally under the app data folder. Fresh installations also see the cu
 
 - If only the jar is needed, they download it into `app\`, verify it, and switch on restart.
 - Old installs look for the asset by its old name, find none, and are offered the installer.
-  The installer keeps the same upgrade UUID, so it replaces the old install in place.
+  The installer replaces the old install in place only if both use the same install scope.
 - If the release has no jar, or the new jar needs libraries the installed app doesn't have (from
   its manifest `Class-Path`), they ask the user to run the new installer instead.
 - Running from source never updates.

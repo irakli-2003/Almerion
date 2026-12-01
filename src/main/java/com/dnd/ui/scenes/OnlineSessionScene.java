@@ -56,7 +56,16 @@ public class OnlineSessionScene extends BaseScene {
             body("Invite by account code or manage existing members. Membership stays after the session ends. "
                 + "Members can join an internet session from Player → My Campaigns."),
             manage);
-        content.getChildren().addAll(lan, internet, members);
+        VBox web = section("🗺 Live maps on the web");
+        String webUser = uiSession.getCurrentUser() == null ? "" : uiSession.getCurrentUser().getUsername();
+        Button liveMaps = btn("🌐 Live maps on the web" + (WebCompanionWindow.hosting() ? "  ●" : ""),
+            () -> WebCompanionWindow.open(this, uiSession.campaignRoot(), webUser,
+                context != null ? context.getName() : null));
+        liveMaps.setDisable(context == null);
+        web.getChildren().addAll(
+            body("Players follow what their own character sees on a shared map from the Almerion website."),
+            liveMaps);
+        content.getChildren().addAll(lan, internet, web, members);
 
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);

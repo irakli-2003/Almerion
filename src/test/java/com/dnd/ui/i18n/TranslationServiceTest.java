@@ -126,6 +126,18 @@ public class TranslationServiceTest {
     }
 
     @Test
+    public void runtimeVersionTextIsTranslatedByShippedGeorgian() {
+        TranslationService service = TranslationService.createDefault();
+        service.setLanguage("ka");
+        assertEquals("ვერსია 1.5.0", service.lookup("Version 1.5.0"));
+        assertEquals("ვერსია 1.5.0 მზადაა", service.lookup("Version 1.5.0 is ready"));
+        assertEquals("Almerion: სამაგიდო RPG კამპანიების მენეჯერი v1.5.0",
+            service.lookup("Almerion: Tabletop RPG Campaign Manager v1.5.0"));
+        assertEquals("დაყენებულია: C:\\Program Files\\Almerion",
+            service.lookup("Installed in: C:\\Program Files\\Almerion"));
+    }
+
+    @Test
     public void allPlannedLanguagesShip() {
         for (String code : List.of("ar", "de", "es", "fr", "hi", "it", "ja", "ka", "ko", "pl", "pt-BR", "ru", "tr", "uk", "zh-CN")) {
             assertEquals(code, Language.byCode(code).code());

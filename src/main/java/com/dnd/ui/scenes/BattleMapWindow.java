@@ -61,6 +61,7 @@ public class BattleMapWindow {
     private final MapRenderer renderer;
     private final MapRenderer.Decorations decorations = new MapRenderer.Decorations();
     private ProjectorWindow projector;
+    private static final String HOLDER = "a battle map window";
     private final InitiativeTracker initiative = new InitiativeTracker();
     private boolean battleOpen;
     private boolean battleCounted;
@@ -140,7 +141,7 @@ public class BattleMapWindow {
         this.owner = owner;
         this.uiSession = uiSession;
         this.repos = new CampaignRepositories(uiSession.campaignRoot());
-        this.draft = LiveMapDrafts.acquire(repos, mapId);
+        this.draft = LiveMapDrafts.acquire(repos, mapId, HOLDER);
         this.map = draft == null ? null : draft.map();
         this.renderer = new MapRenderer(uiSession.campaignRoot());
     }
@@ -239,7 +240,7 @@ public class BattleMapWindow {
         if (draft != null && !draftReleased) {
             draftReleased = true;
             draft.unlisten(this);
-            draft.release();
+            draft.release(HOLDER);
         }
     }
 
@@ -479,6 +480,8 @@ public class BattleMapWindow {
             tool("📽 Projector", "Show the entire map without fog of war on a local second screen."
                 + " Set Windows to Extend with Win+P first.", this::toggleProjector)),
             toolGroup("🛏 PARTY",
+            tool("📡 Host Session", "Open Host Session in the main window: local network, internet and live web maps",
+                () -> uiSession.getRouter().showInMainWindow(com.dnd.ui.SceneType.DM_ONLINE_SESSION)),
             tool("Chat", "Open session chat", () -> SessionChatUi.show(owner)),
             tool("Rest...", "Give every player on the map a short or long rest", this::openPartyRestDialog)),
             toolGroup("🎵 MUSIC", buildMusicControls()),

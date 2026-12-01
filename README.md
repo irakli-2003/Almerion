@@ -72,8 +72,8 @@ You don't need to install Java or anything else. The installer includes everythi
 
 1. Open the [latest release](https://github.com/irakli-2003/Almerion/releases/latest).
 2. Download **`Almerion-<version>.exe`**.
-3. Run it and follow the setup wizard. You can choose the install folder and whether to add a
-   desktop shortcut.
+3. Run it from the Windows account that will use Almerion. The installer puts the app and its
+   Start-menu entry in that account's profile only. The optional desktop shortcut is also per-user.
 4. Start **Almerion** from the Start menu or the desktop shortcut.
 
 > Windows SmartScreen may warn that the installer is from an unknown publisher. Click
@@ -88,8 +88,10 @@ The app checks for a new version each time it starts.
 - When it's ready, choose **Restart now**, or **Next time** to switch to it automatically the next
   time you open the app.
 - Occasionally an update needs the full installer. The app then shows **Version X needs the
-  installer**, and **Open download page** takes you to it. Installing over the old version keeps
-  all your campaigns.
+  installer**, and **Open download page** takes you to it. If you have an older all-users
+  installation, uninstall that copy through Windows Settings before running the per-user installer.
+  Uninstalling the app does not remove campaigns stored in your Windows profile. An all-users copy
+  also shows these steps in a notice when it starts.
 
 ### Uninstall
 

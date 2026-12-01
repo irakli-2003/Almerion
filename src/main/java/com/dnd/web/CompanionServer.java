@@ -57,6 +57,10 @@ public final class CompanionServer implements AutoCloseable {
     static final long PING_MILLIS = 15_000;
     static final int MAX_BODY = 16 * 1024;
     static final int MAX_EVENT_BYTES = 2 * 1024 * 1024;
+    // Long-poll views: Cloudflare quick tunnels do not pass SSE, so players poll instead.
+    static final long POLL_WAIT_MILLIS = 20_000;
+    static final long POLL_IDLE_MILLIS = 60_000;
+    static final int MAX_POLL_BYTES = 2 * MAX_EVENT_BYTES;
     static final int MAX_STREAMS = 24;
     static final int MAX_STREAMS_PER_SESSION = 4;
     static final int MAX_SESSIONS = 256;
@@ -71,6 +75,8 @@ public final class CompanionServer implements AutoCloseable {
     private static final Pattern LOCAL_ORIGIN = Pattern.compile("http://(127\\.0\\.0\\.1|localhost):\\d{1,5}");
     private static final System.Logger LOG = System.getLogger(CompanionServer.class.getName());
     private static final Pattern STREAM = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/stream");
+    private static final Pattern POLL = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/poll");
+    private static final Pattern CURSOR = Pattern.compile("cursor=([A-Za-z0-9_-]{22,64})");
     private static final Pattern TILE = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/tiles/(\\d{1,3})/(\\d{1,3})\\.png");
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -113,6 +119,7 @@ public final class CompanionServer implements AutoCloseable {
     private final AtomicReference<CompanionWorld> world = new AtomicReference<>(CompanionWorld.EMPTY);
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
+    private final Map<String, Stream> polls = new ConcurrentHashMap<>();
     private final RateLimiter apiLimit = new RateLimiter(60, 1.0);
     private final RateLimiter sessionLimit = new RateLimiter(10, 10 / 60.0);
     private final RateLimiter challengeLimit = new RateLimiter(10, 10 / 60.0);
@@ -179,6 +186,7 @@ public final class CompanionServer implements AutoCloseable {
         assignments.unlisten(assignmentListener);
         for (Stream s : List.copyOf(streams)) s.close("shutdown");
         server.stop(1);
+        polls.clear();
         scheduler.shutdownNow();
         workers.shutdownNow();
         sessions.clear();
@@ -205,6 +213,10 @@ public final class CompanionServer implements AutoCloseable {
             // A refresh failure keeps the last grants; they can only shrink on a later read.
         }
         long now = clock.millis();
+        // A poll view nobody asks for any more (closed tab, lost tunnel) is dropped.
+        for (Stream s : List.copyOf(polls.values())) {
+            if (!s.polling.get() && now - s.lastPolled >= POLL_IDLE_MILLIS) dropPoll(s);
+        }
         sessions.values().removeIf(s -> s.expired(now) && s.streams.isEmpty());
         for (Stream s : List.copyOf(streams)) evaluate(s);
     }
@@ -305,6 +317,8 @@ public final class CompanionServer implements AutoCloseable {
         if (path.equals("/api/v1/characters")) return sendJson(exchange, 200, characters(requireSession(exchange)));
         Matcher stream = STREAM.matcher(path);
         if (stream.matches()) return stream(exchange, requireSession(exchange), stream.group(1));
+        Matcher poll = POLL.matcher(path);
+        if (poll.matches()) return poll(exchange, requireSession(exchange), poll.group(1));
         Matcher tile = TILE.matcher(path);
         if (tile.matches())
             return tile(exchange, requireSession(exchange), tile.group(1), Integer.parseInt(tile.group(2)), Integer.parseInt(tile.group(3)));
@@ -434,12 +448,8 @@ public final class CompanionServer implements AutoCloseable {
 
     private int stream(HttpExchange exchange, Session session, String publicId) throws IOException {
         String characterId = assignedCharacter(session, publicId);
-        Stream stream = new Stream(session, characterId, new StreamProjector(json));
-        synchronized (streams) {
-            if (streams.size() >= MAX_STREAMS || session.streams.size() >= MAX_STREAMS_PER_SESSION) throw rateLimited();
-            streams.add(stream);
-            session.streams.add(stream);
-        }
+        Stream stream = new Stream(session, characterId, publicId, null);
+        register(stream);
         try {
             Headers h = exchange.getResponseHeaders();
             h.set("Content-Type", "text/event-stream; charset=utf-8");
@@ -448,12 +458,12 @@ public final class CompanionServer implements AutoCloseable {
             OutputStream out = exchange.getResponseBody();
             evaluate(stream);
             while (!stopped) {
-                String frame = stream.queue.poll(PING_MILLIS, TimeUnit.MILLISECONDS);
-                if (frame == null) frame = ":\n\n";
+                StreamProjector.Event event = stream.queue.poll(PING_MILLIS, TimeUnit.MILLISECONDS);
+                String frame = event == null ? ":\n\n" : "event: " + event.name() + "\ndata: " + event.data() + "\n\n";
                 out.write(frame.getBytes(StandardCharsets.UTF_8));
                 out.flush();
                 session.touch(clock.millis());
-                if (frame.startsWith("event: closed")) break;
+                if (event != null && event.name().equals("closed")) break;
             }
         } catch (IOException | InterruptedException e) {
             // The viewer went away or the server is stopping.
@@ -463,6 +473,89 @@ public final class CompanionServer implements AutoCloseable {
             session.streams.remove(stream);
         }
         return 200;
+    }
+
+    /**
+     * Long-poll form of the stream for tunnels that buffer or drop SSE. Without a cursor it opens a view and returns
+     * its first events at once; with one it waits up to {@link #POLL_WAIT_MILLIS} for more. An empty list is the
+     * keep-alive. The cursor is bound to the session and character, so it is useless to anyone else.
+     */
+    private int poll(HttpExchange exchange, Session session, String publicId) throws IOException {
+        String query = exchange.getRequestURI().getRawQuery();
+        boolean opening = query == null || query.isEmpty();
+        Stream stream;
+        if (opening) {
+            String characterId = assignedCharacter(session, publicId);
+            // A reconnecting viewer abandons its previous view of the same character.
+            for (Stream old : List.copyOf(session.streams)) {
+                if (old.cursor != null && old.characterId.equals(characterId) && !old.polling.get()) dropPoll(old);
+            }
+            stream = new Stream(session, characterId, publicId, newCursor());
+            stream.polling.set(true);
+            register(stream);
+            polls.put(stream.cursor, stream);
+            evaluate(stream);
+        } else {
+            Matcher m = CURSOR.matcher(query);
+            stream = m.matches() ? polls.get(m.group(1)) : null;
+            if (stream == null || stream.session != session || !stream.publicId.equals(publicId))
+                throw new HttpError(410, "stream_gone", "Open the map again.");
+            if (!stream.polling.compareAndSet(false, true))
+                throw new HttpError(409, "poll_busy", "Another request is already waiting for this map.");
+        }
+        StringBuilder body = new StringBuilder(256).append("{\"cursor\":\"").append(stream.cursor).append("\",\"events\":[");
+        boolean ended = false;
+        try {
+            StreamProjector.Event event = stream.carry;
+            stream.carry = null;
+            if (event == null) event = opening ? stream.queue.poll() : stream.queue.poll(POLL_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+            int count = 0;
+            while (event != null) {
+                String entry = "{\"event\":\"" + event.name() + "\",\"data\":" + event.data() + "}";
+                if (count > 0 && body.length() + entry.length() > MAX_POLL_BYTES) {
+                    stream.carry = event;
+                    break;
+                }
+                body.append(count++ > 0 ? "," : "").append(entry);
+                if (event.name().equals("closed")) {
+                    ended = true;
+                    break;
+                }
+                event = stream.queue.poll();
+            }
+        } catch (InterruptedException e) {
+            // The server is stopping; whatever was collected still goes out.
+        } finally {
+            stream.lastPolled = clock.millis();
+            stream.polling.set(false);
+            if (ended) dropPoll(stream);
+        }
+        byte[] bytes = body.append("]}").toString().getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        return 200;
+    }
+
+    private void register(Stream stream) {
+        synchronized (streams) {
+            if (streams.size() >= MAX_STREAMS || stream.session.streams.size() >= MAX_STREAMS_PER_SESSION) throw rateLimited();
+            streams.add(stream);
+            stream.session.streams.add(stream);
+        }
+    }
+
+    private void dropPoll(Stream stream) {
+        stream.closed = true;
+        polls.remove(stream.cursor, stream);
+        streams.remove(stream);
+        stream.session.streams.remove(stream);
+    }
+
+    private static String newCursor() {
+        byte[] bytes = new byte[24];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private int tile(HttpExchange exchange, Session session, String publicId, int x, int y) throws IOException {
@@ -710,19 +803,27 @@ public final class CompanionServer implements AutoCloseable {
     private final class Stream {
         final Session session;
         final String characterId;
-        final StreamProjector projector;
-        final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>(256);
+        final String publicId;
+        /** Null for an SSE stream; the long-poll handle otherwise. */
+        final String cursor;
+        final StreamProjector projector = new StreamProjector(json);
+        final LinkedBlockingQueue<StreamProjector.Event> queue = new LinkedBlockingQueue<>(256);
+        final AtomicBoolean polling = new AtomicBoolean();
+        volatile long lastPolled = clock.millis();
+        /** An event that did not fit in the previous poll response; only the polling thread touches it. */
+        StreamProjector.Event carry;
         volatile boolean closed;
 
-        Stream(Session session, String characterId, StreamProjector projector) {
+        Stream(Session session, String characterId, String publicId, String cursor) {
             this.session = session;
             this.characterId = characterId;
-            this.projector = projector;
+            this.publicId = publicId;
+            this.cursor = cursor;
         }
 
         void send(List<StreamProjector.Event> events) {
             for (StreamProjector.Event e : events) {
-                if (!queue.offer("event: " + e.name() + "\ndata: " + e.data() + "\n\n")) {
+                if (!queue.offer(e)) {
                     // A viewer that can't keep up is dropped; it reconnects and gets a fresh snapshot.
                     close("shutdown");
                     return;
@@ -734,7 +835,7 @@ public final class CompanionServer implements AutoCloseable {
             if (closed) return;
             closed = true;
             queue.clear();
-            queue.offer("event: closed\ndata: " + json.createObjectNode().put("reason", reason) + "\n\n");
+            queue.offer(new StreamProjector.Event("closed", json.createObjectNode().put("reason", reason)));
         }
     }
 

@@ -12,6 +12,7 @@ Sync and maps
 - Leaving the Map Editor with unsaved changes now asks whether to save or discard them; before, the hidden changes blocked sync.
 - Messages about open maps now name each map and where it is open.
 - Complete campaign imports now reject individual files over GitHub's 100 MiB limit. The ZIP itself can be larger.
+- On Windows, secure connections also trust the computer's Windows root certificates, helping GitHub sync work on managed networks.
 
 Windows installation
 - Almerion now installs only for the Windows account running setup. To switch from an older all-users installation, uninstall that copy before running setup. Your campaign data stays in your profile.

@@ -1294,6 +1294,10 @@ account, but membership alone does not download the GM campaign files. Back up y
 
 ## 20. Troubleshooting
 
+On Windows, Almerion trusts both Java's usual certificate authorities and the computer's Windows
+root certificates for secure connections. Organization-managed certificates can therefore allow
+HTTPS inspection by that organization. Certificate and hostname verification remain enabled.
+
 **GitHub sync says it cannot lock the campaign index (`index.lock`):** another Almerion
 window or Git program may be using the same campaign, or a previous crash may have left a
 lock behind. Close other programs using that campaign and try **Sync Now** again. If the

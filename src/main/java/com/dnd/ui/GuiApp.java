@@ -14,6 +14,7 @@ import java.util.Scanner;
 public class GuiApp extends Application {
     @Override
     public void start(Stage primaryStage) {
+        com.dnd.security.WindowsCertificateTrust.initialize();
         UiFonts.load();
         WindowOrder.install();
         TooltipPersistence.install();

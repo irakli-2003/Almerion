@@ -36,6 +36,11 @@ public final class LiveMapDrafts {
     }
 
     public static synchronized Draft acquire(CampaignRepositories repos, String id) {
+        return acquire(repos, id, "a map window");
+    }
+
+    /** As {@link #acquire(CampaignRepositories, String)}; {@code holder} names the window for messages. */
+    public static synchronized Draft acquire(CampaignRepositories repos, String id, String holder) {
         Path root = key(repos.campaignRoot());
         if (WRITERS.containsKey(root)) throw new IllegalStateException("Campaign files are being changed. Wait and try again.");
         MapRepository repository = repos.maps();
@@ -56,18 +61,58 @@ public final class LiveMapDrafts {
             }
         } else draft.requireCurrent();
         draft.references++;
+        draft.holders.add(holder == null || holder.isBlank() ? "a map window" : holder);
+        draft.discardOnRelease = false;
         return draft;
+    }
+
+    /** Thrown when campaign files can't change because maps are open; the message names them. */
+    public static final class MapsOpenException extends IllegalStateException {
+        private MapsOpenException(String message) { super(message); }
     }
 
     /** A campaign writer must hold this guard for its entire read/modify/write operation. */
     public static synchronized Writer beginWrite(Path root) {
         Path key = key(root);
         if (DRAFTS.containsKey(key)) {
-            throw new IllegalStateException("A live map or unsaved map draft is open. Save and close it before changing campaign files.");
+            throw new MapsOpenException("Campaign files can't change while these maps are open:\n"
+                + String.join("\n", describe(key)) + "\nSave and close them, then try again.");
         }
 
         WRITERS.merge(key, 1, Integer::sum);
         return new Writer(key, true);
+    }
+
+    /** One line per open or retained map: its name and where it is open, or that it has unsaved changes. */
+    public static synchronized java.util.List<String> describe(Path root) {
+        Map<String, Draft> maps = DRAFTS.getOrDefault(key(root), Map.of());
+        return maps.values().stream()
+            .sorted(java.util.Comparator.comparing(d -> Objects.toString(d.map.getName(), ""), String.CASE_INSENSITIVE_ORDER))
+            .map(d -> "• \"" + (d.map.getName() == null || d.map.getName().isBlank() ? d.map.getId() : d.map.getName())
+                + "\" — " + (d.holders.isEmpty()
+                    ? "closed with unsaved changes"
+                    : "open in " + String.join(", ", new java.util.LinkedHashSet<>(d.holders))
+                        + (d.dirty() ? " (unsaved changes)" : "")))
+            .toList();
+    }
+
+    /**
+     * Forgets unsaved edits of maps that no window has open any more, so campaign files can change
+     * again. Returns the names of the discarded maps.
+     */
+    public static synchronized java.util.List<String> discardClosed(Path root) {
+        Path key = key(root);
+        Map<String, Draft> maps = DRAFTS.get(key);
+        if (maps == null) return java.util.List.of();
+        java.util.List<String> discarded = new ArrayList<>();
+        for (Draft draft : new ArrayList<>(maps.values())) {
+            if (draft.references > 0) continue;
+            maps.remove(draft.map.getId());
+            draft.mapMutationGuard.release();
+            discarded.add(draft.map.getName() == null ? draft.map.getId() : draft.map.getName());
+        }
+        if (maps.isEmpty()) DRAFTS.remove(key);
+        return discarded;
     }
 
     static synchronized Writer beginCatalogueWrite(Path root) {
@@ -127,6 +172,8 @@ public final class LiveMapDrafts {
         private JsonNode baseline;
         private JsonNode expected;
         private int references;
+        private final java.util.List<String> holders = new ArrayList<>();
+        private boolean discardOnRelease;
 
         private Draft(Path root, CampaignRepositories repos, GameMap map, JsonNode revision) {
             this.root = root;
@@ -378,15 +425,30 @@ public final class LiveMapDrafts {
             }
         }
 
+        /** Drop this draft's unsaved edits once the last window holding it closes. */
+        public void discardOnRelease() {
+            synchronized (LiveMapDrafts.class) {
+                discardOnRelease = true;
+            }
+        }
+
         /** Dirty drafts remain available to reopen rather than disappearing on navigation. */
         public void release() {
+            release(null);
+        }
+
+        /** Releases one hold taken by {@code holder} (the name passed to acquire). */
+        public void release(String holder) {
             beginVisibilityOperation();
             try {
                 invalidateVisibility();
                 synchronized (LiveMapDrafts.class) {
                     if (references <= 0) throw new IllegalStateException("Map draft was already released.");
                     references--;
-                    if (references == 0 && !dirty()) {
+                    if (holder == null || !holders.remove(holder)) {
+                        if (!holders.isEmpty()) holders.remove(holders.size() - 1);
+                    }
+                    if (references == 0 && (discardOnRelease || !dirty())) {
                         Map<String, Draft> maps = DRAFTS.get(root);
                         if (maps != null && maps.get(map.getId()) == this) {
                             maps.remove(map.getId());

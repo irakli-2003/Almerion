@@ -42,7 +42,7 @@ public final class CampaignSyncService {
     /** During a battle the board changes constantly; uploading it this rarely keeps the fight smooth. */
     static final long BATTLE_AUTOSAVE_SECONDS = 600;
 
-    public enum State { SYNCING, SYNCED, OFFLINE, CONFLICT, ERROR }
+    public enum State { SYNCING, SYNCED, OFFLINE, CONFLICT, ERROR, WAITING }
 
     public record Status(State state, String message) {
     }
@@ -221,16 +221,30 @@ public final class CampaignSyncService {
     }
 
     private CampaignRepo.Result run(Path folder, Function<CampaignRepo, CampaignRepo.Result> job, boolean submitted) {
+        if (submitted) queued.computeIfPresent(folder, (key, count) -> count == 1 ? null : count - 1);
+        if (com.dnd.data.LiveMapDrafts.hasOpen(folder)) return waitForMaps(folder);
         SyncProgress progress = new SyncProgress();
         progress.phase("Preparing sync");
         activeProgress.put(folder, progress);
-        if (submitted) queued.computeIfPresent(folder, (key, count) -> count == 1 ? null : count - 1);
         update(folder, new Status(State.SYNCING, "Syncing with GitHub..."));
         try {
             return runJob(folder, job, progress);
         } finally {
             activeProgress.remove(folder);
         }
+    }
+
+    /**
+     * Sync skips its turn while maps are open (a battle, the Map Editor or live web maps hold them on
+     * purpose) or were left with unsaved changes, instead of reporting an error. Automatic sync tries
+     * again on the next tick; the badge names the maps and lets the GM discard abandoned changes.
+     */
+    private CampaignRepo.Result waitForMaps(Path folder) {
+        String message = "Sync is waiting for these maps to be saved and closed:\n"
+            + String.join("\n", com.dnd.data.LiveMapDrafts.describe(folder));
+        Status current = statuses.get(folder);
+        if (current == null || current.state() != State.CONFLICT) update(folder, new Status(State.WAITING, message));
+        return CampaignRepo.Result.of(CampaignRepo.Outcome.FAILED, message);
     }
 
     private CampaignRepo.Result runJob(Path folder, Function<CampaignRepo, CampaignRepo.Result> job, SyncProgress progress) {
@@ -240,9 +254,11 @@ public final class CampaignSyncService {
             if (account.isEmpty()) {
                 result = notLinked();
             } else {
-                result = withCampaignLock(folder, () -> job.apply(new CampaignRepo(folder,
+                result = guardedByMaps(folder, () -> job.apply(new CampaignRepo(folder,
                     credentials(account.get()), identity(account.get()), java.time.Clock.systemDefaultZone(), progress)));
             }
+        } catch (com.dnd.data.LiveMapDrafts.MapsOpenException mapsOpen) {
+            return waitForMaps(folder);
         } catch (RuntimeException e) {
             LOGGER.log(Level.WARNING, "Campaign sync failed", e);
             result = CampaignRepo.Result.of(CampaignRepo.Outcome.FAILED, String.valueOf(e.getMessage()));
@@ -258,8 +274,19 @@ public final class CampaignSyncService {
     }
 
     static CampaignRepo.Result withCampaignLock(Path folder, java.util.function.Supplier<CampaignRepo.Result> job) {
+        try {
+            return guardedByMaps(folder, job);
+        } catch (com.dnd.data.LiveMapDrafts.MapsOpenException mapsOpen) {
+            return CampaignRepo.Result.of(CampaignRepo.Outcome.FAILED, mapsOpen.getMessage());
+        }
+    }
+
+    /** Like {@link #withCampaignLock} but lets a map hold surface, so callers can wait instead of failing. */
+    private static CampaignRepo.Result guardedByMaps(Path folder, java.util.function.Supplier<CampaignRepo.Result> job) {
         try (var writer = com.dnd.data.LiveMapDrafts.beginWrite(folder)) {
             return withCampaignFileLock(folder, job);
+        } catch (com.dnd.data.LiveMapDrafts.MapsOpenException mapsOpen) {
+            throw mapsOpen;
         } catch (IllegalStateException conflict) {
             return CampaignRepo.Result.of(CampaignRepo.Outcome.FAILED, conflict.getMessage());
         }

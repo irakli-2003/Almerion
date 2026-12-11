@@ -85,6 +85,16 @@ public final class CampaignArchive {
         try (ZipFile zip = new ZipFile(archive.toFile())) { return inspect(zip); }
     }
 
+    public static Snapshot inspectForImport(Path archive) throws IOException {
+        try (ZipFile zip = new ZipFile(archive.toFile())) { return inspectForImport(zip); }
+    }
+
+    private static Snapshot inspectForImport(ZipFile zip) throws IOException {
+        Snapshot snapshot = inspect(zip);
+        for (FileEntry entry : snapshot.files()) CampaignFileLimit.check(entry.size(), entry.path());
+        return snapshot;
+    }
+
     private static boolean compressedMedia(String path) {
         int dot = path.lastIndexOf('.');
         if (dot < 0) return false;
@@ -152,7 +162,7 @@ public final class CampaignArchive {
         storage.ensureInitialized();
         Path staging = Files.createTempDirectory(storage.getCustomCampaignRoot().getParent(), ".almerion-import-");
         try (ZipFile zip = new ZipFile(archive.toFile())) {
-            Snapshot snapshot = inspect(zip);
+            Snapshot snapshot = inspectForImport(zip);
             long total = 0;
             for (FileEntry entry : snapshot.files()) {
                 try { total = Math.addExact(total, entry.size()); }

@@ -134,6 +134,9 @@ public abstract class BaseScene {
 
     public boolean prepareCampaignClose() { return true; }
 
+    /** Called before the main window navigates away from this screen; false keeps the user here. */
+    public boolean prepareLeave() { return true; }
+
     protected Button btn(String text, Runnable action) {
         Button b = new Button(text);
         b.getStyleClass().add("dnd-button");

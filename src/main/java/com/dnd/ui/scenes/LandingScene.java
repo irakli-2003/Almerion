@@ -3,8 +3,10 @@ package com.dnd.ui.scenes;
 import com.dnd.ui.SceneType;
 import com.dnd.ui.UiSession;
 import com.dnd.ui.i18n.LanguagePicker;
+import com.dnd.update.UpdateChecker;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
+import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 
 public class LandingScene extends BaseScene {
@@ -27,6 +29,12 @@ public class LandingScene extends BaseScene {
             spacer(),
             btn("Log Out", () -> { uiSession.setCurrentUser(null); uiSession.getRouter().goTo(SceneType.LOGIN); })
         );
+        String version = UpdateChecker.currentVersion();
+        if (version != null) {
+            Label versionLabel = body("Version " + version);
+            versionLabel.getStyleClass().add("muted-label");
+            root.getChildren().add(versionLabel);
+        }
         LanguagePicker.pinTopRight(root);
 
         return wrapInScene(root);

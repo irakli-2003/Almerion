@@ -82,7 +82,10 @@ public final class UpdatePrompt {
         ButtonType later = new ButtonType("Later", ButtonBar.ButtonData.CANCEL_CLOSE);
         Alert needs = alert(owner, Alert.AlertType.INFORMATION, "Version " + release.version() + " needs the installer",
             "This update changes the app's libraries, so it has to be installed with the setup wizard once."
-                + " Run it over the current installation; your campaigns and accounts are kept.",
+                + (com.dnd.update.InstallScope.sharedInstallFolder().isPresent()
+                    ? " This copy is installed for every Windows user, so uninstall it in Installed apps first, then"
+                        + " run setup from your own Windows account; your campaigns and accounts are kept."
+                    : " Run it over the current installation; your campaigns and accounts are kept."),
             open, later);
         if (needs.showAndWait().orElse(later) != open) return;
         String url = release.installerUrl() != null ? release.installerUrl() : release.pageUrl();

@@ -2,3 +2,19 @@ Live maps on the web
 - Players now open live web maps at almerion-tabletop.web.app.
 - The player website now uses Almerion's own navy and gold colors, matching the desktop app.
 - Update to 1.5.0 before hosting. Older versions use the previous web address, which players will no longer be sent to.
+- Each player now follows the characters linked to their account automatically; the GM no longer picks who may watch which character.
+- Live maps on the web moved to Host Session, with step-by-step help for getting cloudflared.
+- Battle maps and the session text editor have a Host Session button.
+- Live maps now load through free Cloudflare links. Before, players signed in but the map never appeared.
+
+Sync and maps
+- Sync now waits quietly while maps are open, instead of showing "Sync problem". Clicking the badge lists those maps.
+- Leaving the Map Editor with unsaved changes now asks whether to save or discard them; before, the hidden changes blocked sync.
+- Messages about open maps now name each map and where it is open.
+- Complete campaign imports now reject individual files over GitHub's 100 MiB limit. The ZIP itself can be larger.
+- On Windows, secure connections also trust the computer's Windows root certificates, helping GitHub sync work on managed networks.
+
+Windows installation
+- Almerion now installs only for the Windows account running setup. To switch from an older all-users installation, uninstall that copy before running setup. Your campaign data stays in your profile.
+- An older all-users copy now shows a one-time notice on startup explaining how to switch.
+- The app version is now shown in the window title and on the role selection screen.

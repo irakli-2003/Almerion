@@ -72,8 +72,8 @@ You don't need to install Java or anything else. The installer includes everythi
 
 1. Open the [latest release](https://github.com/irakli-2003/Almerion/releases/latest).
 2. Download **`Almerion-<version>.exe`**.
-3. Run it and follow the setup wizard. You can choose the install folder and whether to add a
-   desktop shortcut.
+3. Run it from the Windows account that will use Almerion. The installer puts the app and its
+   Start-menu entry in that account's profile only. The optional desktop shortcut is also per-user.
 4. Start **Almerion** from the Start menu or the desktop shortcut.
 
 > Windows SmartScreen may warn that the installer is from an unknown publisher. Click
@@ -88,8 +88,10 @@ The app checks for a new version each time it starts.
 - When it's ready, choose **Restart now**, or **Next time** to switch to it automatically the next
   time you open the app.
 - Occasionally an update needs the full installer. The app then shows **Version X needs the
-  installer**, and **Open download page** takes you to it. Installing over the old version keeps
-  all your campaigns.
+  installer**, and **Open download page** takes you to it. If you have an older all-users
+  installation, uninstall that copy through Windows Settings before running the per-user installer.
+  Uninstalling the app does not remove campaigns stored in your Windows profile. An all-users copy
+  also shows these steps in a notice when it starts.
 
 ### Uninstall
 
@@ -320,11 +322,12 @@ GitHub sign-in from this computer. Your sign-in is stored only on this computer 
 your Windows user) and is never put into a campaign folder.
 
 **File size limit:** Almerion accepts up to **100 MiB per file** when adding campaign assets,
-regardless of file type. This also applies to audio downloaded from links.
+regardless of file type. This also applies to audio downloaded from links and to each file
+inside a complete campaign import, not to the total size of the ZIP.
 
-**Existing oversized files:** files larger than **100 MiB** already on disk (including those
-restored from a complete campaign export) stay in your campaign folder but are excluded before
-Git staging/upload. A small checksummed manifest syncs instead.
+**Existing oversized files:** files larger than **100 MiB** already on disk stay in your
+campaign folder but are excluded before Git staging/upload. A small checksummed manifest syncs
+instead. Use the manual transfer below to recover files already listed in a campaign's manifest.
 After syncing, Almerion lists files that were not uploaded, or are missing/different on this
 device. Choose **Ignore and Continue** to leave them alone, or **Copy Files to Folder…** to
 create one new transfer folder in a location you choose (Desktop by default). Keep that folder's
@@ -355,6 +358,8 @@ are included; links that were never downloaded remain links.
 If the campaign's transfer manifest lists missing/different files, import their verified copies
 first so the complete export does not silently omit known assets.
 
+Import rejects the whole ZIP if any file inside exceeds 100 MiB. Keep older oversized exports
+as backups or reduce those files in the source campaign and export again before importing.
 Import identifies the campaign by its ID, even after a folder rename. If it already exists,
 missing files are added and newer imported files replace older local files; local-only content
 and newer/equally dated local versions are kept. This is a **file-level merge**, not a merge of
@@ -1288,6 +1293,10 @@ account, but membership alone does not download the GM campaign files. Back up y
 ---
 
 ## 20. Troubleshooting
+
+On Windows, Almerion trusts both Java's usual certificate authorities and the computer's Windows
+root certificates for secure connections. Organization-managed certificates can therefore allow
+HTTPS inspection by that organization. Certificate and hostname verification remain enabled.
 
 **GitHub sync says it cannot lock the campaign index (`index.lock`):** another Almerion
 window or Git program may be using the same campaign, or a previous crash may have left a

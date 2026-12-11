@@ -51,7 +51,7 @@ final class CampaignArchiveUi {
         status.setText("Checking the campaign export...");
         status.setManaged(true);
         CampaignSyncService.shared().localFiles(() -> {
-            var snapshot = CampaignArchive.inspect(file.toPath());
+            var snapshot = CampaignArchive.inspectForImport(file.toPath());
             var record = CampaignDirectory.shared().find(snapshot.campaignId()).orElse(null);
             if (record != null && !record.isDm(user)) {
                 throw new java.io.IOException("Only this campaign's Game Masters may import or update its files.");

@@ -771,6 +771,28 @@ public class LiveMapDraftsTest {
         repos.maps().add(new GameMap("other", "Other", 2, 2));
     }
 
+    @Test public void openMapMessagesNameTheMapAndClosedChangesCanBeDiscarded() throws Exception {
+        Path root = temp.getRoot().toPath();
+        var repos = new CampaignRepositories(root);
+        repos.maps().add(new GameMap("map", "Harbor", 2, 2));
+        var draft = LiveMapDrafts.acquire(repos, "map", "the Map Editor");
+        var open = assertThrows(LiveMapDrafts.MapsOpenException.class, () -> LiveMapDrafts.beginWrite(root));
+        assertTrue(open.getMessage(), open.getMessage().contains("\"Harbor\" — open in the Map Editor"));
+        onFx(() -> draft.mutateVisibility(() -> draft.map().getCell(0, 0).setPassable(false)));
+        draft.release("the Map Editor");
+        assertEquals(java.util.List.of("• \"Harbor\" — closed with unsaved changes"), LiveMapDrafts.describe(root));
+        assertEquals(java.util.List.of("Harbor"), LiveMapDrafts.discardClosed(root));
+        assertFalse(LiveMapDrafts.hasOpen(root));
+        assertTrue(repos.maps().getById("map").getCell(0, 0).isPassable());
+        try (var writer = LiveMapDrafts.beginWrite(root)) { assertNotNull(writer); }
+
+        var leaving = LiveMapDrafts.acquire(repos, "map", "the Map Editor");
+        onFx(() -> leaving.mutateVisibility(() -> leaving.map().getCell(0, 0).setPassable(false)));
+        leaving.discardOnRelease();
+        leaving.release("the Map Editor");
+        assertFalse("a discarded draft is not kept after its window closes", LiveMapDrafts.hasOpen(root));
+    }
+
     @Test public void sharedSaveDoesNotAuthorizeReentrantCatalogueWrites() throws Exception {
         Path root = temp.getRoot().toPath();
         com.dnd.cloud.CampaignMeta.ensureId(root);

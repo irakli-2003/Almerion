@@ -459,8 +459,77 @@ public class CompanionServerTest {
         assertClosed(sse, "shutdown");
     }
 
+    // ── Long poll ───────────────────────────────────────────────────────────
+
+    @Test
+    public void pollOpensWithASnapshotThenDeliversDeltasOnTheSameCursor() throws Exception {
+        String alice = session("alice");
+        JsonNode first = poll(alice, PC1, null);
+        String cursor = first.path("cursor").asText();
+        assertTrue(cursor.matches("[A-Za-z0-9_-]{22,64}"));
+        assertEquals(1, first.path("events").size());
+        JsonNode snapshot = first.path("events").get(0);
+        assertEquals("snapshot", snapshot.path("event").asText());
+        assertEquals(1, snapshot.path("data").path("seq").asLong());
+        assertFalse(first.toString().contains("goblin-secret"));
+        assertEquals(List.of(new CompanionServer.Viewer("alice", "alice", PC1)), server.viewers());
+
+        server.publish(world(2));
+        JsonNode next = poll(alice, PC1, cursor);
+        assertEquals(cursor, next.path("cursor").asText());
+        JsonNode delta = next.path("events").get(0);
+        assertEquals("delta", delta.path("event").asText());
+        assertEquals(2, delta.path("data").path("seq").asLong());
+        assertEquals(snapshot.path("data").path("streamId").asText(), delta.path("data").path("streamId").asText());
+    }
+
+    @Test
+    public void pollCursorsAreBoundToTheirSessionAndCharacterAndEndOnRevoke() throws Exception {
+        String alice = session("alice");
+        String cursor = poll(alice, PC1, null).path("cursor").asText();
+        assertError(get(pollPath(PC1, cursor), session("alice")), 410, "stream_gone");
+        assertError(get(pollPath(PC1, "A".repeat(32)), alice), 410, "stream_gone");
+        assertError(get(pollPath(PC2, null), alice), 404, "not_assigned");
+
+        assignments.revoke("alice", PC1);
+        JsonNode events;
+        do { events = poll(alice, PC1, cursor).path("events"); } while (events.isEmpty());
+        JsonNode closed = events.get(events.size() - 1);
+        assertEquals("closed", closed.path("event").asText());
+        assertEquals("revoked", closed.path("data").path("reason").asText());
+        assertError(get(pollPath(PC1, cursor), alice), 410, "stream_gone");
+        assertTrue(server.viewers().isEmpty());
+    }
+
+    @Test
+    public void abandonedPollViewsAreDroppedAndReopeningReplacesTheOldView() throws Exception {
+        String alice = session("alice");
+        String first = poll(alice, PC1, null).path("cursor").asText();
+        String second = poll(alice, PC1, null).path("cursor").asText();
+        assertEquals(1, server.openStreams());
+        assertError(get(pollPath(PC1, first), alice), 410, "stream_gone");
+
+        clock.advance(CompanionServer.POLL_IDLE_MILLIS);
+        server.publish(world(2));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (server.openStreams() > 0 && System.nanoTime() < deadline) Thread.sleep(20);
+        assertEquals(0, server.openStreams());
+        assertError(get(pollPath(PC1, second), alice), 410, "stream_gone");
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
+    private static String pollPath(String characterId, String cursor) {
+        return "/api/v1/characters/" + publicId(characterId) + "/poll" + (cursor == null ? "" : "?cursor=" + cursor);
+    }
+
+    private JsonNode poll(String session, String characterId, String cursor) throws Exception {
+        HttpResponse<String> r = http.send(request(pollPath(characterId, cursor), session)
+            .timeout(Duration.ofSeconds(40)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(r.body(), 200, r.statusCode());
+        assertTrue(r.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+        return JSON.readTree(r.body());
+    }
     private CompanionWorld world(int step) {
         return world(step, Map.of());
     }

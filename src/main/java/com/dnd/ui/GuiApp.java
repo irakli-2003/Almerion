@@ -14,6 +14,7 @@ import java.util.Scanner;
 public class GuiApp extends Application {
     @Override
     public void start(Stage primaryStage) {
+        com.dnd.security.WindowsCertificateTrust.initialize();
         UiFonts.load();
         WindowOrder.install();
         TooltipPersistence.install();
@@ -25,7 +26,10 @@ public class GuiApp extends Application {
         storage.ensureInitialized();
         CliSession session = new CliSession(storage, new SystemConsoleIO(new Scanner(System.in)));
         UiSession uiSession = new UiSession(session, storage, primaryStage);
-        primaryStage.setTitle("Almerion: Tabletop RPG Campaign Manager");
+        String version = com.dnd.update.UpdateChecker.currentVersion();
+        primaryStage.setTitle(version == null
+            ? "Almerion: Tabletop RPG Campaign Manager"
+            : "Almerion: Tabletop RPG Campaign Manager v" + version);
         primaryStage.setWidth(900);
         primaryStage.setHeight(650);
         // "Windowed full screen": maximized with the OS chrome still visible, not true
@@ -64,6 +68,7 @@ public class GuiApp extends Application {
             }
         });
         PatchNotesPrompt.showIfNeeded(primaryStage);
+        InstallScopePrompt.showIfNeeded(primaryStage);
         UpdatePrompt.checkInBackground(primaryStage, () -> uiSession.getRouter().leaveCampaign(() -> {
             if (com.dnd.update.UpdateChecker.restart()) {
                 close.run();

@@ -13,6 +13,7 @@ import java.util.List;
 
 public class CliApp {
     public static void main(String[] args) {
+        com.dnd.security.WindowsCertificateTrust.initialize();
         com.dnd.data.AppHome.seedBundledData();
         // Try to launch JavaFX GUI; fall back to CLI if no display is available
         if (!isHeadless()) {

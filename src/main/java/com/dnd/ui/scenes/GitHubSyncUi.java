@@ -43,7 +43,8 @@ import java.util.logging.Logger;
 final class GitHubSyncUi {
     private static final Logger LOGGER = Logger.getLogger(GitHubSyncUi.class.getName());
     static final String REPO_PREFIX = "almerion-campaign-";
-    private static final String TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new";
+    private static final String TOKEN_PAGE =
+        "https://github.com/settings/tokens/new?scopes=repo&description=Almerion";
 
     private GitHubSyncUi() {
     }
@@ -151,13 +152,14 @@ final class GitHubSyncUi {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("Link GitHub Account");
         dialog.setHeaderText("Paste a GitHub access token");
-        PasswordField field = owner.passwordField("github_pat_...");
+        PasswordField field = owner.passwordField("ghp_...");
         VBox box = new VBox(10,
-            owner.body("Almerion syncs campaigns through private repositories in your own GitHub account."
-                + " To allow that, create a fine-grained personal access token on GitHub:"),
-            owner.body("• Repository access: All repositories (or only your campaign repositories).\n"
-                + "• Repository permissions: Contents - Read and write; Administration - Read and write"
-                + " (only needed to create new repositories from Almerion).\n"
+            owner.body("Almerion syncs campaigns through GitHub repositories. Create a classic personal access"
+                + " token on GitHub:"),
+            owner.body("• Scope: repo (the link below selects it for you).\n"
+                + "• Use a classic token if you join campaigns that live in someone else's account."
+                + " Fine-grained tokens can only write to repositories in your own account, so GitHub"
+                + " refuses uploads to a repository you were invited to.\n"
                 + "• Pick an expiry date you are comfortable with; link again when it runs out."),
             owner.btn("Open the GitHub Token Page", () -> browse(TOKEN_PAGE)),
             owner.body("The token is stored only on this computer, for your Windows user."),

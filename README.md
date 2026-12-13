@@ -260,9 +260,11 @@ repository.
 
 1. **Link your account (once per computer):** on the campaign list click **Link GitHub
    Account…**, then **Copy Code and Open GitHub**, paste the code on the GitHub page and approve.
-   If you are asked for a token instead, follow the on-screen link to create a *fine-grained
-   personal access token* with access to "All repositories", **Contents: Read and write** and
-   **Administration: Read and write**, and paste it.
+   If you are asked for a token instead, follow the on-screen link to create a *classic personal
+   access token* with the **repo** scope, and paste it. Use a classic token if you join
+   campaigns that live in someone else's GitHub account: fine-grained tokens can only write to
+   repositories in their own account, so GitHub refuses uploads to a repository you were
+   invited to ("git-receive-pack not permitted").
 2. **First computer:** select your campaign, click **Sync with GitHub…** and choose **Create a
    new private repository** (or pick one you already have).
 3. **Other computer:** link the same account, click **Get Campaign from GitHub…** and pick the

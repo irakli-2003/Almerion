@@ -547,6 +547,17 @@ public class CampaignRepoTest {
     }
 
     @Test
+    public void refusedPushExplainsMissingWriteAccess() {
+        var denied = new org.eclipse.jgit.api.errors.TransportException(
+            "https://github.com/o/r.git: git-receive-pack not permitted on 'https://github.com/o/r.git/'");
+        var result = CampaignRepo.failure(denied);
+        assertEquals(CampaignRepo.Outcome.FAILED, result.outcome());
+        assertTrue(result.message().contains("not allowed to write"));
+        assertTrue(result.message().contains("classic token"));
+        assertTrue(result.message().contains("git-receive-pack not permitted"));
+    }
+
+    @Test
     public void unrecognisedTransportFailuresShowTheUnderlyingReason() {
         var rejected = new org.eclipse.jgit.api.errors.TransportException("push failed",
             new RuntimeException("remote: error: File big.wav is 120.00 MB; this exceeds GitHub's file size limit"));

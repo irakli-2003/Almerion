@@ -786,6 +786,13 @@ public final class CampaignRepo {
         if (hasCause(e, ConnectException.class) || hasCause(e, NoRouteToHostException.class)) {
             return offline("A connection to GitHub could not be opened.");
         }
+        if (text.contains("not permitted") || text.contains("receive-pack")) {
+            return Result.of(Outcome.FAILED, "GitHub refused the upload: the linked account can read this repository"
+                + " but is not allowed to write to it. Local changes were kept.\n\nCheck that the account was added"
+                + " as a collaborator with write access and accepted the invitation. If you are using a"
+                + " fine-grained token, link a classic token with the repo scope instead; fine-grained tokens"
+                + " cannot write to someone else's repository.\n\nDetails: " + transportDetail(e));
+        }
         if (e instanceof TransportException) {
             String detail = transportDetail(e);
             return Result.of(Outcome.FAILED, "GitHub sync stopped with a Git transport error (not confirmed offline)."

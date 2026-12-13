@@ -599,7 +599,9 @@ credentials or custom provider addresses. To configure SMTP:
   **Enable Device Flow**. Put the Client ID (public, not a secret) in `github.clientId` in
   `src/main/resources/cloud.properties`. Overrides: `data/auth/cloud.properties`, the
   `ALMERION_GITHUB_CLIENT_ID` environment variable or `-Ddnd.github.clientId=…`. No client
-  secret is needed. If it is empty, the app falls back to a pasted fine-grained token. Scope: `repo`.
+  secret is needed. If it is empty, the app falls back to a pasted token (a classic token with the
+  `repo` scope; a fine-grained token cannot push to repositories owned by someone else, which breaks
+  collaborators). Scope: `repo`.
 - The token is stored per OS user in `data/github/account.json` (DPAPI-encrypted on Windows;
   plain text with owner-only permissions elsewhere), is git-ignored and never written to
   campaign folders.

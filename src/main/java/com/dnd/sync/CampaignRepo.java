@@ -787,10 +787,19 @@ public final class CampaignRepo {
             return offline("A connection to GitHub could not be opened.");
         }
         if (e instanceof TransportException) {
+            String detail = transportDetail(e);
             return Result.of(Outcome.FAILED, "GitHub sync stopped with a Git transport error (not confirmed offline)."
-                + " Local changes were kept. Check repository access and retry.");
+                + " Local changes were kept. Check repository access and retry.\n\nDetails: " + detail);
         }
         return Result.of(Outcome.FAILED, rootMessage(e));
+    }
+
+    /** The outer and innermost messages (GitHub's rejection reason is often only in one), capped for the dialog. */
+    static String transportDetail(Throwable e) {
+        String outer = e.getMessage() == null || e.getMessage().isBlank() ? null : e.getMessage().strip();
+        String root = rootMessage(e).strip();
+        String detail = outer == null || outer.equals(root) ? root : outer + " / " + root;
+        return detail.length() > 600 ? detail.substring(0, 600) + "..." : detail;
     }
 
     private static Result offline(String reason) {

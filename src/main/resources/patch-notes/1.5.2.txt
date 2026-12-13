@@ -1,0 +1,2 @@
+GitHub sync
+- When GitHub sync stops with a Git transport error, the message now includes the underlying reason reported by Git or GitHub, so the cause can be found and fixed.

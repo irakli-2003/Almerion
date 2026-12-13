@@ -547,6 +547,17 @@ public class CampaignRepoTest {
     }
 
     @Test
+    public void unrecognisedTransportFailuresShowTheUnderlyingReason() {
+        var rejected = new org.eclipse.jgit.api.errors.TransportException("push failed",
+            new RuntimeException("remote: error: File big.wav is 120.00 MB; this exceeds GitHub's file size limit"));
+        var result = CampaignRepo.failure(rejected);
+        assertEquals(CampaignRepo.Outcome.FAILED, result.outcome());
+        assertTrue(result.message().contains("Git transport error"));
+        assertTrue(result.message().contains("push failed"));
+        assertTrue(result.message().contains("exceeds GitHub's file size limit"));
+    }
+
+    @Test
     public void anotherAlmerionJobCannotRecoverAnIndexLockWhileSyncIsActive() throws Exception {
         Path first = campaign("first");
         assertEquals(CampaignRepo.Outcome.SYNCED, repo(first).connect(remote).outcome());

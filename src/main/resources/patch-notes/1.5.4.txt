@@ -1,0 +1,5 @@
+Vision and map editing
+- Character vision is now automatic: tiles are transparent unless impassable or toggled with the new Transparency Toggle, and every token blocks sight. Opaque tiles and tokens cast shadows that move with the character.
+- Every character has a sight range (default 8 cells). Race, class, item and effect bonuses are added; night shortens it, light sources help. Sight fades beyond the range.
+- Removed the "Enable sight" checkbox, per-character overrides and the unclassified sight state.
+- Double-click an entry in a list to open it.

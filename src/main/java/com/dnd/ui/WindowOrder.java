@@ -38,6 +38,7 @@ public final class WindowOrder {
                         OPENERS.put(added, new WeakReference<>(opener != null ? opener : lastFocused));
                     }
                     track(added);
+                    fitWhenShown((Stage) added);
                 }
                 for (Window removed : change.getRemoved()) {
                     if (removed instanceof Stage) returnToOpener(removed);
@@ -70,6 +71,50 @@ public final class WindowOrder {
     public static void adopt(Stage stage, Window owner) {
         if (stage.getOwner() != null || stage.isShowing() || owner == null || owner == stage) return;
         stage.initOwner(owner);
+    }
+
+    /** Grows a freshly opened window to fit its content, never beyond the screen's usable area. */
+    private static void fitWhenShown(Stage stage) {
+        if (stage.isShowing()) {
+            Platform.runLater(() -> fit(stage));
+            return;
+        }
+        stage.showingProperty().addListener(new javafx.beans.value.ChangeListener<>() {
+            @Override
+            public void changed(javafx.beans.value.ObservableValue<? extends Boolean> o, Boolean was, Boolean showing) {
+                if (!showing) return;
+                stage.showingProperty().removeListener(this);
+                Platform.runLater(() -> fit(stage));
+            }
+        });
+    }
+
+    private static void fit(Stage stage) {
+        javafx.scene.Scene scene = stage.getScene();
+        if (!stage.isShowing() || scene == null || scene.getRoot() == null || stage.isMaximized()
+                || stage.isFullScreen() || stage.isIconified()) return;
+        javafx.scene.Node root = scene.getRoot();
+        double needW;
+        double needH;
+        if (root instanceof javafx.scene.control.ScrollPane pane && pane.getContent() != null) {
+            double bar = 18;
+            needW = pane.getContent().prefWidth(-1) + bar + 2;
+            needH = pane.getContent().prefHeight(Math.max(needW - bar - 2, 1)) + 2;
+        } else {
+            needW = root.prefWidth(-1);
+            needH = root.prefHeight(needW);
+        }
+        var screens = javafx.stage.Screen.getScreensForRectangle(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight());
+        var bounds = (screens.isEmpty() ? javafx.stage.Screen.getPrimary() : screens.get(0)).getVisualBounds();
+        double extraW = stage.getWidth() - scene.getWidth();
+        double extraH = stage.getHeight() - scene.getHeight();
+        double width = Math.min(Math.max(stage.getWidth(), needW + extraW), bounds.getWidth());
+        double height = Math.min(Math.max(stage.getHeight(), needH + extraH), bounds.getHeight());
+        if (width <= stage.getWidth() && height <= stage.getHeight()) return;
+        stage.setWidth(width);
+        stage.setHeight(height);
+        stage.setX(Math.max(bounds.getMinX(), Math.min(stage.getX(), bounds.getMaxX() - width)));
+        stage.setY(Math.max(bounds.getMinY(), Math.min(stage.getY(), bounds.getMaxY() - height)));
     }
 
     private static void track(Window window) {

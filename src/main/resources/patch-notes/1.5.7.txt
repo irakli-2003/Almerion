@@ -1,0 +1,2 @@
+Closing the app
+- Fixed the window freezing on "Preparing sync" after a campaign finished syncing when exiting the app. Clean-up of the hosted session, web tunnel and sign-out now runs in the background, and the window closes after at most 10 seconds.

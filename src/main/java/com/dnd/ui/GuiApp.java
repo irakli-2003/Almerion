@@ -36,19 +36,28 @@ public class GuiApp extends Application {
         // (chromeless) full-screen mode - matches what the user asked for on every launch.
         primaryStage.setMaximized(true);
         Runnable close = () -> {
-            if (session.isOnline()) {
-                if (session.getFirebaseSync().isHost()) {
+            var hostedSync = session.isOnline() && session.getFirebaseSync().isHost() ? session.getFirebaseSync() : null;
+            if (session.isOnline()) session.setFirebaseSync(null);
+            uiSession.lockPrivateAccount();
+            // Network clean-up (hosted session, tunnel, server) must not freeze the window; wait a bounded time.
+            Thread cleanup = new Thread(() -> {
+                if (hostedSync != null) {
                     try {
-                        session.getFirebaseSync().delete();
-                    } catch (com.dnd.security.FirebaseSessionSync.SyncException failure) {
+                        hostedSync.delete();
+                    } catch (RuntimeException failure) {
                         System.err.println("Could not remove the hosted session on exit; access expires automatically: " + failure.getMessage());
                     }
                 }
-                session.setFirebaseSync(null);
-            }
-            uiSession.lockPrivateAccount();
-            com.dnd.cloud.Cloud.signOut();
-            primaryStage.close();
+                var companion = com.dnd.web.CompanionHost.current();
+                if (companion != null) companion.stop();
+                com.dnd.cloud.Cloud.signOut();
+                javafx.application.Platform.runLater(primaryStage::close);
+            }, "almerion-exit-cleanup");
+            cleanup.setDaemon(true);
+            cleanup.start();
+            var deadline = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(10));
+            deadline.setOnFinished(e -> primaryStage.close());
+            deadline.play();
         };
         primaryStage.setOnCloseRequest(e -> {
             e.consume();
@@ -89,7 +98,16 @@ public class GuiApp extends Application {
         com.dnd.ui.music.MusicPlayer.get().shutdown();
         com.dnd.lan.LanSessionServer.stopShared();
         var companion = com.dnd.web.CompanionHost.current();
-        if (companion != null) companion.stop();
+        if (companion != null) {
+            Thread stopper = new Thread(companion::stop, "almerion-companion-stop");
+            stopper.setDaemon(true);
+            stopper.start();
+            try {
+                stopper.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     public static void launch(String[] args) {

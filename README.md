@@ -578,7 +578,7 @@ before changing these rules.
 Each Worldbuilding button opens a catalogue list. Each entry shows a one-line summary, for example
 the challenge rating and ability scores of a monster.
 
-- **View / Edit** opens an entry. For a map, it opens the map editor.
+- **View / Edit** opens an entry, as does double-clicking its row. For a map, it opens the map editor.
 - **New** creates an entry. For players, it starts the character wizard.
 - **Delete** removes the selected entry.
 - **Search** above the list finds entries by name, id or details (type several words to narrow
@@ -1256,6 +1256,7 @@ charge type:
 | Map editor | **Esc** | Cancel |
 | Projector window | **Esc** | Close |
 | Campaign list | Double-click | Open the campaign |
+| Maps, characters and other entry lists | Double-click | Open the entry (same as **View / Edit**) |
 
 ---
 

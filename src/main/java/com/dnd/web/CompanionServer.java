@@ -121,6 +121,7 @@ public final class CompanionServer implements AutoCloseable {
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
     private final Map<String, Stream> polls = new ConcurrentHashMap<>();
     private final RateLimiter apiLimit = new RateLimiter(60, 1.0);
+    private final RateLimiter liveLimit = new RateLimiter(600, 40.0);
     private final RateLimiter sessionLimit = new RateLimiter(10, 10 / 60.0);
     private final RateLimiter challengeLimit = new RateLimiter(10, 10 / 60.0);
     private final Map<String, Long> challenges = new java.util.HashMap<>();
@@ -293,7 +294,9 @@ public final class CompanionServer implements AutoCloseable {
         checkOrigin(exchange, method);
         if (!path.startsWith("/api/")) return landing(exchange, method, path);
         String ip = clientIp(exchange);
-        if (!apiLimit.take(ip)) throw rateLimited();
+        // Live map traffic (long polls plus one request per tile image) is far busier than
+        // sign-in traffic and must not be throttled into reconnect loops; it needs a session anyway.
+        if (!(path.startsWith("/api/v1/characters") ? liveLimit : apiLimit).take(ip)) throw rateLimited();
         if (path.equals("/api/v1/info") && method.equals("GET")) return sendJson(exchange, 200, info());
         if (path.equals("/api/v1/session/challenge")) {
             if (!method.equals("POST")) throw new HttpError(405, "bad_request", "Method not allowed.");

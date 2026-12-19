@@ -140,6 +140,10 @@ public class EntityListScene extends BaseScene {
             }
         });
         actions.getChildren().add(viewBtn);
+        listView.setOnMouseClicked(e -> {
+            if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY && e.getClickCount() == 2
+                && e.getTarget() instanceof javafx.scene.Node node && isInRow(node, listView)) viewBtn.fire();
+        });
 
         if (uiSession.isDm()) {
             Button newBtn = btn("New", () -> {
@@ -187,6 +191,13 @@ public class EntityListScene extends BaseScene {
         root.getChildren().add(content);
         VBox.setVgrow(content, Priority.ALWAYS);
         return wrapInScene(root);
+    }
+
+    // True when the click landed on a filled row rather than the empty area below the list.
+    private static boolean isInRow(javafx.scene.Node node, ListView<?> list) {
+        for (javafx.scene.Node n = node; n != null && n != list; n = n.getParent())
+            if (n instanceof javafx.scene.control.ListCell<?> cell) return !cell.isEmpty();
+        return false;
     }
 
     private HBox buildRow(Object entity, EntityCategory cat) {

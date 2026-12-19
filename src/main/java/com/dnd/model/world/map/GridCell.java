@@ -14,7 +14,7 @@ import java.util.List;
  */
 public class GridCell {
     private boolean passable = true;
-    /** Null means sight has not been classified; it is not transparent. */
+    /** Explicit GM override: true opaque, false transparent. Null follows passability. */
     private Boolean sightBlocking;
     private TerrainType terrain = TerrainType.NORMAL;
     private Effect effect;
@@ -38,6 +38,12 @@ public class GridCell {
     public void setPassable(boolean passable) {
         requireVisibilityMutation();
         this.passable = passable;
+    }
+
+    /** Whether the ground itself blocks sight: the GM override if set, else impassable cells block. Tokens are not counted. */
+    @JsonIgnore
+    public boolean isOpaque() {
+        return sightBlocking != null ? sightBlocking : !passable;
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

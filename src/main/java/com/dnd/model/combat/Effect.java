@@ -10,6 +10,15 @@ public class Effect implements Printable {
     private boolean healing;
     private int damageAmount;
     private int healingAmount;
+    /** Cells added to the bearer's sight range while the effect lasts. */
+    private int sightBonus;
+    /** The bearer carries light, which improves night sight. */
+    private boolean lightSource;
+
+    public int getSightBonus() { return sightBonus; }
+    public void setSightBonus(int sightBonus) { this.sightBonus = sightBonus; }
+    public boolean isLightSource() { return lightSource; }
+    public void setLightSource(boolean lightSource) { this.lightSource = lightSource; }
 
     public Effect() {
     }

@@ -531,11 +531,29 @@ final class ManagePlayersPanel {
                 else showPlayer(latest);
             }),
             subLabel("Vitals"), vitals,
+            subLabel("Sight"), sightRow(pc, persist),
             fullSheet(pc),
             subLabel("Class & Race Features"), featuresBox(pc, persist),
             workshopBox(pc, persist),
             headerRow("Items", addItem), itemPicker, itemsBox,
             headerRow("Active Effects", addEffect), effectPicker, effectsBox);
+    }
+
+    private Node sightRow(PlayerCharacter pc, Runnable persist) {
+        Spinner<Integer> range = new Spinner<>(1, PlayerCharacter.MAX_SIGHT_RANGE, pc.getSightRange());
+        range.setEditable(true);
+        range.setPrefWidth(90);
+        range.valueProperty().addListener((o, old, n) -> {
+            if (n == null) return;
+            pc.setSightRange(n);
+            persist.run();
+        });
+        Label hint = hint("Base sight range in cells. Race, class, item and effect bonuses are added; "
+            + "night halves it (three quarters with a light source).");
+        hint.setWrapText(true);
+        HBox row = new HBox(8, owner.body("Sight range:"), range, owner.body("cells"));
+        row.setAlignment(Pos.CENTER_LEFT);
+        return new VBox(4, row, hint);
     }
 
     private Node fullSheet(PlayerCharacter pc) {
@@ -1057,8 +1075,11 @@ final class ManagePlayersPanel {
     }
 
     static ActiveEffect toActive(Effect e) {
-        return new ActiveEffect(e.getId(), e.getName(), Math.max(1, e.getDurationRounds()),
+        ActiveEffect made = new ActiveEffect(e.getId(), e.getName(), Math.max(1, e.getDurationRounds()),
             e.getDamageAmount(), e.getHealingAmount(), "GM");
+        made.setSightBonus(e.getSightBonus());
+        made.setLightSource(e.isLightSource());
+        return made;
     }
 
     /** Creates a catalog item right here and gives it to the character in one step. */

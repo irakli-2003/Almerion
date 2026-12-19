@@ -14,7 +14,6 @@ public class PlayerToken extends GuardedMapActor {
     private String kind = "player";
     private PlayerCharacter character;
     private CombatState combat;
-    private CharacterSightSettings sightSettings;
     private String instanceId = java.util.UUID.randomUUID().toString();
     @Override public String getInstanceId() { return instanceId; }
     @Override public void setInstanceId(String value) { requireVisibilityMutation(); instanceId = value; }
@@ -52,15 +51,6 @@ public class PlayerToken extends GuardedMapActor {
     public void setCombat(CombatState combat) {
         this.combat = combat;
     }
-
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    public CharacterSightSettings getSightSettings() { return sightSettings; }
-    public void setSightSettings(CharacterSightSettings sightSettings) {
-        requireVisibilityMutation();
-        this.sightSettings = sightSettings;
-    }
-
-    // ── MapObject / Printable ───────────────────────────────────────────────
 
     @Override
     public String getSymbol() {

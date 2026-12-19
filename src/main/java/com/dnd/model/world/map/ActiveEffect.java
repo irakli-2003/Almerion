@@ -33,6 +33,12 @@ public class ActiveEffect {
     /** Armor Class added while this lasts (or removed, when negative). */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private int acBonus;
+    /** Cells added to the bearer's sight range while this lasts. */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private int sightBonus;
+    /** The bearer carries light while this lasts. */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean lightSource;
     /** Damage type ids halved while this lasts. */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<String> resistances = new ArrayList<>();
@@ -122,6 +128,11 @@ public class ActiveEffect {
         this.acBonus = acBonus;
     }
 
+    public int getSightBonus() { return sightBonus; }
+    public void setSightBonus(int sightBonus) { this.sightBonus = sightBonus; }
+    public boolean isLightSource() { return lightSource; }
+    public void setLightSource(boolean lightSource) { this.lightSource = lightSource; }
+
     public List<String> getResistances() {
         if (resistances == null) resistances = new ArrayList<>();
         return resistances;
@@ -136,6 +147,8 @@ public class ActiveEffect {
         c.description = description;
         c.meleeDamageBonus = meleeDamageBonus;
         c.acBonus = acBonus;
+        c.sightBonus = sightBonus;
+        c.lightSource = lightSource;
         c.resistances = new ArrayList<>(getResistances());
         return c;
     }

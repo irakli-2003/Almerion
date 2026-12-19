@@ -11,6 +11,7 @@ import com.dnd.model.world.map.MapObject;
 import com.dnd.model.world.map.MonsterToken;
 import com.dnd.model.world.map.NpcToken;
 import com.dnd.model.world.map.PlayerToken;
+import com.dnd.model.world.map.SightRanges;
 import com.dnd.model.world.map.TerrainType;
 import com.dnd.web.CompanionWorld.Art;
 import com.dnd.web.CompanionWorld.Cell;
@@ -37,8 +38,20 @@ import java.util.Map;
 public final class CompanionWorlds {
     private CompanionWorlds() { }
 
+    /** Works out how far a viewer sees; catalog-aware callers add race, class and item bonuses. */
+    @FunctionalInterface
+    public interface SightLookup {
+        SightRanges.Result of(GameMap map, PlayerToken viewer);
+    }
+
     public static CompanionWorld build(GameMap map, String sceneId, Path campaignRoot,
                                        Map<String, String> characterNames, Collection<String> characterIds) {
+        return build(map, sceneId, campaignRoot, characterNames, characterIds, SightRanges::of);
+    }
+
+    public static CompanionWorld build(GameMap map, String sceneId, Path campaignRoot,
+                                       Map<String, String> characterNames, Collection<String> characterIds,
+                                       SightLookup sight) {
         String mapKey = map.getId() + "." + sceneId;
         Art art = new Art(campaignRoot, mapKey, layers(map));
         Map<String, View> views = new LinkedHashMap<>();
@@ -55,18 +68,18 @@ public final class CompanionWorlds {
                 }
             }
         }
-        for (String id : characterIds) views.put(id, view(map, sceneId, mapKey, art, tokensByCharacter.get(id)));
+        for (String id : characterIds) views.put(id, view(map, sceneId, mapKey, art, tokensByCharacter.get(id), sight));
         return new CompanionWorld(characterNames, views, art);
     }
 
-    private static View view(GameMap map, String sceneId, String mapKey, Art art, List<PlayerToken> tokens) {
+    private static View view(GameMap map, String sceneId, String mapKey, Art art, List<PlayerToken> tokens,
+                             SightLookup lookup) {
         if (tokens == null || tokens.isEmpty()) return new Unavailable("not_on_map");
         if (tokens.size() > 1) return new Unavailable("ambiguous_token");
         PlayerToken viewer = tokens.get(0);
-        if (viewer.getSightSettings() == null) return new Unavailable("sight_not_configured");
         CharacterVisibility.View sight;
         try {
-            sight = CharacterVisibility.calculateConfigured(sceneId, map, viewer);
+            sight = CharacterVisibility.calculate(sceneId, map, viewer, lookup.of(map, viewer).range());
         } catch (RuntimeException e) {
             return new Unavailable("sight_unavailable");
         }
@@ -75,8 +88,9 @@ public final class CompanionWorlds {
         for (CharacterVisibility.Cell c : sight.visible()) {
             GridCell cell = map.getCell(c.x(), c.y());
             TerrainType terrain = cell.getTerrain() == null ? TerrainType.NORMAL : cell.getTerrain();
-            cells.add(new Cell(c.x(), c.y(), terrain.name(), !Boolean.FALSE.equals(cell.getSightBlocking()),
-                TileRenderer.artVersion(art, c.x(), c.y())));
+            cells.add(new Cell(c.x(), c.y(), terrain.name(), cell.isOpaque(),
+                TileRenderer.artVersion(art, c.x(), c.y()), sight.dim().getOrDefault(c, 0)));
+            if (sight.dim().getOrDefault(c, 0) >= CharacterVisibility.DIM_LEVELS) continue;
             int index = 0;
             for (MapObject o : cell.getOccupants()) {
                 String id = o instanceof MapActor a && a.getInstanceId() != null ? "a:" + a.getInstanceId()
@@ -86,7 +100,10 @@ public final class CompanionWorlds {
             }
         }
         cells.sort((a, b) -> a.y() != b.y() ? Integer.compare(a.y(), b.y()) : Integer.compare(a.x(), b.x()));
-        return new Frame(mapKey, StreamProjector.truncate(map.getName(), 100), map.getWidth(), map.getHeight(), cells, visibleTokens);
+        List<CharacterVisibility.Shadow> shadows = sight.shadows().size() > CompanionWorld.MAX_SHADOWS
+            ? sight.shadows().subList(0, CompanionWorld.MAX_SHADOWS) : sight.shadows();
+        return new Frame(mapKey, StreamProjector.truncate(map.getName(), 100), map.getWidth(), map.getHeight(),
+            cells, visibleTokens, shadows);
     }
 
     static String kind(MapObject o) {

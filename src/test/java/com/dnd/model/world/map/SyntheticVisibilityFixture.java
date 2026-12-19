@@ -25,11 +25,11 @@ public final class SyntheticVisibilityFixture {
     public static ObjectNode generate() {
         Object lock = new Object();
         synchronized (lock) {
-            GameMap map = new GameMap("synthetic-map", "Synthetic ruins", 4, 4);
+            GameMap map = new GameMap("synthetic-map", "Synthetic ruins", 6, 1);
             for (int x = 0; x <= 2; x++) map.getCell(x, 0).setSightBlocking(false);
             PlayerToken hero = new PlayerToken();
             hero.setInstanceId("hero-a");
-            hero.setSightSettings(new CharacterSightSettings(1, Set.of(), Set.of()));
+            hero.setCharacter(sighted(1));
             map.placeObject(hero, 0, 0);
 
             CharacterVisibilityLifecycle lifecycle = new CharacterVisibilityLifecycle(lock);
@@ -52,6 +52,12 @@ public final class SyntheticVisibilityFixture {
             result.set("moved", snapshot(visible, hero));
             return result;
         }
+    }
+
+    private static com.dnd.model.character.PlayerCharacter sighted(int range) {
+        com.dnd.model.character.PlayerCharacter character = new com.dnd.model.character.PlayerCharacter();
+        character.setSightRange(range);
+        return character;
     }
 
     private static Change requireChange(Event event) {

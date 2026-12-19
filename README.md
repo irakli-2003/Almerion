@@ -895,19 +895,20 @@ edits made in the editor; its confirmation explains this before proceeding.
 - **Draw & Paint:** shapes and painted areas.
 - **Tokens:** place creatures, or **Remove Selected Token**.
 - Mark cells as impassable (walls, furniture, deep water). They show as black.
-- **Sight Classification:** select this GM setup tool, choose **Unclassified**,
-  **Transparent**, or **Opaque**, then click or drag over cells. The temporary
-  overlay marks them `?`, `T`, or `O`. Unclassified cells block sight and remain
-  hidden in the visibility calculation; classification is independent of
-  passability. This does not enable player fog or hide the projector map.
-- For a placed player token, use **Select/Move**, enable **Character sight**,
-  set its range, then use **Character Sight Overrides** to paint reveal or hide
-  cells, or return them to automatic sight. Save the map to keep these settings.
-  **Preview calculated sight** darkens cells outside that token's calculated
-  view for the GM; it does not hide data or share a player-safe map.
-  Overrides persist until cleared, disabled or the token is removed; review
-  them before each scene. They do not yet create a player view.
-- **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
+- **Transparency Toggle:** click or drag cells to flip whether they block sight.
+  Cells are transparent by default, except impassable cells, which block sight
+  by default; a toggle that matches that default clears the override. Every
+  token also blocks sight while it stands on a cell. The overlay marks blocking
+  cells `O` while the tool is selected.
+- **Night:** tick **Night** on a map (non-world maps) to shorten sight.
+- **Character sight range:** every character has a mandatory base sight range
+  (default 8 cells, set in the character details). Race, class, equipped-item and
+  active-effect sight bonuses are added. At night the range halves (three
+  quarters with a light source: an item or effect flagged as one). Beyond the
+  range cells blur and darken, fully black at twice the range. Opaque cells and
+  tokens cast moving shadows computed from the viewer's position, so edge cells
+  are partly hidden. Players see only what is currently in view; the GM and the
+  Projector still see the full map.- **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
 - If another process changed the same saved map, saving is refused. Keep the editor
   open and use **Save Copy...** to preserve your edits as a separate GM map;

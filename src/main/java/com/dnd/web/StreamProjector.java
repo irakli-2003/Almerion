@@ -1,5 +1,6 @@
 package com.dnd.web;
 
+import com.dnd.model.world.map.CharacterVisibility;
 import com.dnd.web.CompanionWorld.Cell;
 import com.dnd.web.CompanionWorld.Frame;
 import com.dnd.web.CompanionWorld.Token;
@@ -37,6 +38,7 @@ final class StreamProjector {
     private String unavailable;
     private Map<Long, Cell> cells = Map.of();
     private Map<String, ObjectNode> tokens = Map.of();
+    private ArrayNode shadows;
     private final Map<String, String> tokenIds = new HashMap<>();
 
     StreamProjector(ObjectMapper json) { this.json = json; }
@@ -78,22 +80,27 @@ final class StreamProjector {
         });
         nextTokens.forEach((id, t) -> { if (!t.equals(tokens.get(id))) upsert.add(t); });
         tokens.keySet().forEach(id -> { if (!nextTokens.containsKey(id)) remove.add(id); });
-        int entries = reveal.size() + hide.size() + upsert.size() + remove.size();
+        ArrayNode nextShadows = shadows(frame);
+        boolean shadowsChanged = !nextShadows.equals(shadows);
+        int entries = reveal.size() + hide.size() + upsert.size() + remove.size() + (shadowsChanged ? 1 : 0);
         if (entries == 0) return List.of();
         if (entries > MAX_DELTA_ENTRIES) return List.of(snapshot(frame, nextCells));
         cells = nextCells;
         tokens = nextTokens;
+        shadows = nextShadows;
         ObjectNode data = header();
         data.set("reveal", reveal);
         data.set("hide", hide);
         data.set("upsert", upsert);
         data.set("remove", remove);
+        if (shadowsChanged) data.set("shadows", nextShadows);
         return List.of(new Event("delta", data));
     }
 
     private Event snapshot(Frame frame, Map<Long, Cell> nextCells) {
         cells = nextCells;
         tokens = tokens(frame);
+        shadows = shadows(frame);
         ObjectNode data = header();
         data.putObject("map").put("name", frame.mapName()).put("width", frame.width())
             .put("height", frame.height()).put("cellSize", CELL_SIZE);
@@ -101,7 +108,18 @@ final class StreamProjector {
         nextCells.values().forEach(c -> cellArray.add(cell(c)));
         ArrayNode tokenArray = data.putArray("tokens");
         tokens.values().forEach(tokenArray::add);
+        data.set("shadows", shadows);
         return new Event("snapshot", data);
+    }
+
+    /** Each shadow is a flat [x1, y1, x2, y2, ...] list in cell units. */
+    private ArrayNode shadows(Frame frame) {
+        ArrayNode out = json.createArrayNode();
+        for (CharacterVisibility.Shadow s : frame.shadows()) {
+            ArrayNode polygon = out.addArray();
+            for (CharacterVisibility.Point p : s.points()) polygon.add(p.x()).add(p.y());
+        }
+        return out;
     }
 
     private Map<String, ObjectNode> tokens(Frame frame) {
@@ -117,6 +135,7 @@ final class StreamProjector {
 
     private ObjectNode cell(Cell c) {
         ObjectNode node = json.createObjectNode().put("x", c.x()).put("y", c.y()).put("t", c.terrain()).put("b", c.blocks());
+        if (c.dim() > 0) node.put("d", c.dim());
         if (c.art() == null) node.putNull("art"); else node.put("art", c.art());
         return node;
     }

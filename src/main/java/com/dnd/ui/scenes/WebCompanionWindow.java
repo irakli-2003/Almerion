@@ -545,7 +545,8 @@ public final class WebCompanionWindow {
             List<String> assigned = host.assignments().all().stream().map(CharacterAssignments.Grant::characterId)
                 .distinct().toList();
             try {
-                host.publish(CompanionWorlds.build(draft.map(), sceneId, repos.campaignRoot(), names, assigned));
+                host.publish(CompanionWorlds.build(draft.map(), sceneId, repos.campaignRoot(), names, assigned,
+                    (map, viewer) -> sightOf(repos, map, viewer)));
             } catch (RuntimeException e) {
                 java.util.logging.Logger.getLogger(WebCompanionWindow.class.getName())
                     .warning("Live map view couldn't be computed: " + e.getClass().getSimpleName());
@@ -557,5 +558,34 @@ public final class WebCompanionWindow {
             draft.unlisten(listenerKey);
             draft.release(HOLDER);
         }
+    }
+
+    /** A viewer's range with the bonuses of their race, class and equipped items added to their own and their effects'. */
+    static com.dnd.model.world.map.SightRanges.Result sightOf(CampaignRepositories repos,
+                                                              com.dnd.model.world.map.GameMap map,
+                                                              com.dnd.model.world.map.PlayerToken viewer) {
+        PlayerCharacter pc = viewer.getCharacter();
+        int bonus = 0;
+        boolean light = false;
+        if (pc != null) {
+            try {
+                var race = pc.getRaceId() == null ? null : repos.races().getById(pc.getRaceId());
+                if (race != null) bonus += race.getSightBonus();
+                var cls = pc.getClassId() == null ? null : repos.classes().getById(pc.getClassId());
+                if (cls != null) bonus += cls.getSightBonus();
+                if (pc.getItems() != null) {
+                    for (var owned : pc.getItems()) {
+                        if (!owned.isEquipped() || owned.getItemId() == null) continue;
+                        var item = repos.items().getById(owned.getItemId());
+                        if (item == null) continue;
+                        bonus += item.getSightBonus();
+                        light |= item.isLightSource();
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // A catalog that can't be read costs the bonuses, not the view.
+            }
+        }
+        return com.dnd.model.world.map.SightRanges.of(map, viewer, bonus, light);
     }
 }

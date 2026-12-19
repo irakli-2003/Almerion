@@ -56,18 +56,21 @@ public final class WindowsDpapi implements TokenStore.Protector {
         try (OutputStream stdin = process.getOutputStream()) {
             stdin.write(input.getBytes(StandardCharsets.UTF_8));
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (InputStream stdout = process.getInputStream()) {
-            stdout.transferTo(out);
-        }
+        // Wait before reading: a read to end-of-stream blocks for as long as the helper runs, so the
+        // timeout would never apply. The output is a short base64 string, far below the pipe buffer.
         try {
             if (!process.waitFor(30, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new IOException("DPAPI helper timed out");
             }
         } catch (InterruptedException e) {
+            process.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream stdout = process.getInputStream()) {
+            stdout.transferTo(out);
         }
         String result = out.toString(StandardCharsets.US_ASCII).trim();
         if (process.exitValue() != 0 || result.isEmpty()) throw new IOException("DPAPI helper failed");

@@ -1,0 +1,6 @@
+Player vision
+- Walls cast shadows as before, and a wall a player can see is now shown whole.
+- Tokens no longer cast black shadows or block sight. The tile behind a token is dimmed like the first tile past sight range, and gets dimmer further back.
+
+Web companion
+- Fixed the map repeatedly disconnecting and reconnecting: live map traffic is no longer throttled by the sign-in request limit.

@@ -2,11 +2,12 @@
 
 > **Superseded design (current behaviour).** Vision is automatic. Cells are
 > transparent unless impassable or toggled with the **Transparency Toggle**;
-> every token blocks sight. `PlayerCharacter.sightRange` (default 8, 1–32) plus
+> tokens do not block sight but dim what is behind them (first cell behind = dim 1,
+> growing to 8). `PlayerCharacter.sightRange` (default 8, 1–32) plus
 > race/class/item/effect `sightBonus` gives the day range; night (per-map flag)
 > halves it, or three quarters with a `lightSource` item/effect. Cells beyond
 > the range get a dim level 0–8 (black at twice the range). `CharacterVisibility`
-> also returns shadow polygons (cell units) for visible opaque cells. The web
+> also returns shadow polygons (cell units) for visible opaque cells only (never tokens). The web
 > stream sends cell `d` and a `shadows` list. There are no per-token sight
 > settings, overrides, or "unclassified" cells; the sections below describe the
 > earlier foundation and are historical.

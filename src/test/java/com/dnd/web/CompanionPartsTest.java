@@ -82,8 +82,7 @@ public class CompanionPartsTest {
         assertTrue(open.cell(3, 0).orElseThrow().dim() > 0);
         assertEquals(CharacterVisibility.DIM_LEVELS, open.cell(4, 0).orElseThrow().dim());
         assertFalse("a fully dark square shows no token", open.tokens().stream().anyMatch(t -> t.x() == 4));
-        assertEquals(1, open.shadows().size());
-        assertEquals(4, open.shadows().get(0).x());
+        assertTrue("tokens cast no shadow", open.shadows().isEmpty());
 
         map.getCell(1, 0).setPassable(false);
         Frame walled = (Frame) CompanionWorlds.build(map, "scene", root, Map.of("pc-1", "Aria"), List.of("pc-1"))

@@ -897,18 +897,21 @@ edits made in the editor; its confirmation explains this before proceeding.
 - Mark cells as impassable (walls, furniture, deep water). They show as black.
 - **Transparency Toggle:** click or drag cells to flip whether they block sight.
   Cells are transparent by default, except impassable cells, which block sight
-  by default; a toggle that matches that default clears the override. Every
-  token also blocks sight while it stands on a cell. The overlay marks blocking
-  cells `O` while the tool is selected.
+  by default; a toggle that matches that default clears the override. The
+  overlay marks blocking cells `O` while the tool is selected. Tokens never
+  block sight; they only dim what is behind them (see below).
 - **Night:** tick **Night** on a map (non-world maps) to shorten sight.
 - **Character sight range:** every character has a mandatory base sight range
   (default 8 cells, set in the character details). Race, class, equipped-item and
   active-effect sight bonuses are added. At night the range halves (three
   quarters with a light source: an item or effect flagged as one). Beyond the
-  range cells blur and darken, fully black at twice the range. Opaque cells and
-  tokens cast moving shadows computed from the viewer's position, so edge cells
-  are partly hidden. Players see only what is currently in view; the GM and the
-  Projector still see the full map.- **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
+  range cells blur and darken, fully black at twice the range. Opaque cells
+  (walls) cast moving shadows computed from the viewer's position, so edge
+  cells are partly hidden; a wall the player can see is always drawn whole. A
+  token casts no shadow: the first cell behind it is dimmed like the first cell
+  past the range, and cells further behind get progressively dimmer. Players see only what is currently in view; the GM and the
+  Projector still see the full map.
+- **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
 - If another process changed the same saved map, saving is refused. Keep the editor
   open and use **Save Copy...** to preserve your edits as a separate GM map;

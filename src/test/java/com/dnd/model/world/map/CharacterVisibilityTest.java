@@ -63,17 +63,19 @@ public class CharacterVisibilityTest {
     }
 
     @Test
-    public void aTokenBlocksSightBehindItUntilItLeaves() {
+    public void aTokenOnlyDimsWhatIsBehindItAndNeverCastsAShadow() {
         GameMap map = new GameMap("map", "Map", 7, 2);
         PlayerToken viewer = place(map, "one", 0, 0, 8);
         MonsterToken blocker = new MonsterToken();
         blocker.setInstanceId("blocker");
         map.placeObject(blocker, 2, 0);
-        View blocked = calculate("scene", map, viewer);
-        assertTrue(blocked.visible().contains(new Cell(2, 0)));
-        assertFalse(blocked.visible().contains(new Cell(5, 0)));
+        View view = calculate("scene", map, viewer);
+        assertEquals(0, (int) view.dim().get(new Cell(2, 0)));
+        assertEquals(1, (int) view.dim().get(new Cell(3, 0)));
+        assertEquals(3, (int) view.dim().get(new Cell(5, 0)));
+        assertTrue(view.shadows().isEmpty());
         map.moveObject(blocker, 2, 1);
-        assertTrue(calculate("scene", map, viewer).visible().contains(new Cell(5, 0)));
+        assertEquals(0, (int) calculate("scene", map, viewer).dim().get(new Cell(5, 0)));
         map.removeObject(blocker);
         assertEquals(14, calculate("scene", map, viewer).visible().size());
     }

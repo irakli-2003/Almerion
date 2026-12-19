@@ -14,10 +14,11 @@ import java.util.Set;
  *
  * <p>A character sees out to twice its sight range. Out to the range itself everything is sharp;
  * from there the picture fades in {@link #DIM_LEVELS} steps until it is black at double the range.
- * Opaque squares (walls, impassable ground, any square holding a token) cast real shadows: a
+ * Opaque squares (walls, impassable ground) cast real shadows: a
  * square is visible when any part of it can be reached by a straight line that crosses no other
- * opaque square, so the edge of a shadow cuts squares partway through. The viewer's own square
- * and the square being looked at never block.</p>
+ * opaque square, so the edge of a shadow cuts squares partway through. A visible wall square is
+ * always shown whole. Tokens never hide anything; they only dim the squares behind them. The
+ * viewer's own square and the square being looked at never block.</p>
  */
 public final class CharacterVisibility {
     public static final int MAX_RADIUS = 64;
@@ -92,7 +93,8 @@ public final class CharacterVisibility {
         if (origin == null || !inBounds(origin.getX(), origin.getY(), width, height)) {
             throw new IllegalArgumentException("Viewer is not positioned on this map.");
         }
-        boolean[][] opaque = new boolean[width][height];
+        boolean[][] wall = new boolean[width][height];
+        boolean[][] token = new boolean[width][height];
         int viewerCount = 0;
         for (int y = 0; y < height; y++) {
             List<GridCell> row = map.getGrid().get(y);
@@ -104,7 +106,8 @@ public final class CharacterVisibility {
                 if (cell == null || cell.getOccupants() == null) {
                     throw new IllegalArgumentException("Map grid contains an invalid cell.");
                 }
-                opaque[x][y] = cell.isOpaque() || !cell.getOccupants().isEmpty();
+                wall[x][y] = cell.isOpaque();
+                token[x][y] = !cell.getOccupants().isEmpty();
                 for (MapObject occupant : cell.getOccupants()) {
                     if (occupant instanceof PlayerToken player
                             && viewer.getInstanceId().equals(player.getInstanceId())) {
@@ -134,14 +137,18 @@ public final class CharacterVisibility {
                     for (int j = 0; !seen && j < SAMPLES.length; j++) {
                         double px = x + SAMPLES[i], py = y + SAMPLES[j];
                         if (Math.hypot(px - vx, py - vy) > reach) continue;
-                        seen = clear(opaque, width, height, ox, oy, vx, vy, px, py, x, y);
+                        seen = clear(wall, width, height, ox, oy, vx, vy, px, py, x, y);
                     }
                 }
                 if (!seen) continue;
                 Cell cell = new Cell(x, y);
                 visible.add(cell);
-                dim.put(cell, dimOf(distance, range));
-                if (opaque[x][y] && !(x == ox && y == oy)) {
+                int level = dimOf(distance, range);
+                if (!(x == ox && y == oy)) {
+                    level = Math.max(level, behindToken(token, ox, oy, vx, vy, x, y));
+                }
+                dim.put(cell, level);
+                if (wall[x][y] && !(x == ox && y == oy)) {
                     shadows.add(shadow(x, y, vx, vy, reach + 3));
                     distances.add(distance);
                 }
@@ -167,6 +174,34 @@ public final class CharacterVisibility {
             hidden.removeAll(current.visible());
         }
         return new Delta(reset, revealed, hidden);
+    }
+
+    /**
+     * Tokens do not hide what is behind them, they only blur it: along the line to the cell centre,
+     * the first token crossed makes the cell behind it as dim as a cell that many squares past the
+     * sight range (1 for the next square, up to {@link #DIM_LEVELS}). 0 when nothing is in the way.
+     */
+    private static int behindToken(boolean[][] token, int ox, int oy, double vx, double vy, int tx, int ty) {
+        double px = tx + 0.5, py = ty + 0.5;
+        double dx = px - vx, dy = py - vy;
+        int stepX = (int) Math.signum(dx), stepY = (int) Math.signum(dy);
+        double deltaX = dx == 0 ? Double.POSITIVE_INFINITY : Math.abs(1 / dx);
+        double deltaY = dy == 0 ? Double.POSITIVE_INFINITY : Math.abs(1 / dy);
+        double maxX = dx == 0 ? Double.POSITIVE_INFINITY : ((stepX > 0 ? ox + 1 : ox) - vx) / dx;
+        double maxY = dy == 0 ? Double.POSITIVE_INFINITY : ((stepY > 0 ? oy + 1 : oy) - vy) / dy;
+        int cx = ox, cy = oy;
+        int guard = Math.abs(tx - ox) + Math.abs(ty - oy) + 4;
+        while ((cx != tx || cy != ty) && guard-- > 0) {
+            if (maxX < maxY) { cx += stepX; maxX += deltaX; }
+            else { cy += stepY; maxY += deltaY; }
+            if (cx == tx && cy == ty) return 0;
+            if (cx < 0 || cy < 0 || cx >= token.length || cy >= token[0].length) return 0;
+            if (token[cx][cy]) {
+                double behind = Math.hypot(px - (cx + 0.5), py - (cy + 0.5));
+                return (int) Math.min(DIM_LEVELS, Math.max(1, Math.ceil(behind)));
+            }
+        }
+        return 0;
     }
 
     static int dimOf(double distance, int range) {

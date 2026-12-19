@@ -123,7 +123,7 @@ A request that carries an `Authorization` header is rejected with `400 bad_reque
 | 410 | `stream_gone` | Unknown, expired, replaced or closed poll cursor; open a new one |
 | 413 | `payload_too_large` | Request body over 16 KiB |
 | 421 | — | Unknown `Host` |
-| 429 | `rate_limited` | Includes `Retry-After: 10` |
+| 429 | `rate_limited` | Includes `Retry-After: 10`. Sign-in routes have a small per-address budget; live map routes (`/characters…`: poll, stream, tiles) have a separate generous one (burst 600, 40/s) so a moving token cannot throttle its own viewer into reconnecting |
 | 503 | `unavailable` | Directory unreachable, or server stopping |
 | 503 | `host_offline` | Challenge requested while no public URL is published (tunnel down or local-only) |
 

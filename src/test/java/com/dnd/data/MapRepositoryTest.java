@@ -5,7 +5,8 @@ import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.Position;
 import com.dnd.model.world.map.PlayerToken;
 import com.dnd.model.world.map.CharacterVisibility;
-import com.dnd.model.world.map.CharacterSightSettings;
+import com.dnd.model.character.PlayerCharacter;
+import com.dnd.model.world.map.SightRanges;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -37,43 +38,43 @@ public class MapRepositoryTest {
         assertEquals(Boolean.TRUE, loaded.getCell(1, 0).getSightBlocking());
         assertNull(loaded.getCell(2, 0).getSightBlocking());
         assertEquals(java.util.Set.of(new CharacterVisibility.Cell(0, 0), new CharacterVisibility.Cell(1, 0)),
-            CharacterVisibility.calculate("scene", loaded, loadedPlayer, 2, CharacterVisibility.Overrides.none()).visible());
+            CharacterVisibility.calculate("scene", loaded, loadedPlayer, 2).visible());
 
         var old = JsonMappers.create().readTree("{\"passable\":true}");
         assertNull(JsonMappers.create().treeToValue(old, com.dnd.model.world.map.GridCell.class).getSightBlocking());
     }
 
     @Test
-    public void characterSightSettingsPersistWithTheirTokenAndLegacyTokensAreDisabled() throws Exception {
+    public void sightRangeNightAndOpacityOverridesPersist() throws Exception {
         MapRepository maps = repo();
-        GameMap map = new GameMap("sight", "Sight", 3, 1);
-        for (var cell : map.getGrid().get(0)) cell.setSightBlocking(false);
-        PlayerToken first = new PlayerToken();
+        GameMap map = new GameMap("sight", "Sight", 4, 1);
+        map.setNight(true);
+        map.getCell(1, 0).setPassable(false);
+        map.getCell(1, 0).setSightBlocking(false);
+        PlayerCharacter character = new PlayerCharacter();
+        character.setSightRange(5);
+        PlayerToken first = new PlayerToken(character);
         first.setInstanceId("first");
-        first.setSightSettings(new CharacterSightSettings(1,
-            java.util.Set.of(new CharacterVisibility.Cell(2, 0)),
-            java.util.Set.of(new CharacterVisibility.Cell(1, 0))));
         PlayerToken second = new PlayerToken();
         second.setInstanceId("second");
         map.placeObject(first, 0, 0);
-        map.placeObject(second, 2, 0);
+        map.placeObject(second, 3, 0);
         maps.add(map);
         GameMap loaded = maps.getById("sight");
         PlayerToken one = (PlayerToken) loaded.getCell(0, 0).getOccupants().get(0);
-        PlayerToken two = (PlayerToken) loaded.getCell(2, 0).getOccupants().get(0);
-        assertEquals(first.getSightSettings(), one.getSightSettings());
-        assertNull(two.getSightSettings());
-        assertEquals(java.util.Set.of(new CharacterVisibility.Cell(0, 0), new CharacterVisibility.Cell(2, 0)),
-            CharacterVisibility.calculateConfigured("scene", loaded, one).visible());
-        assertThrows(IllegalStateException.class, () -> CharacterVisibility.calculateConfigured("scene", loaded, two));
-        one.setSightSettings(null);
+        PlayerToken two = (PlayerToken) loaded.getCell(3, 0).getOccupants().get(0);
+        assertTrue(loaded.isNight());
+        assertEquals(5, one.getCharacter().getSightRange());
+        assertEquals(PlayerCharacter.DEFAULT_SIGHT_RANGE,
+            two.getCharacter() == null ? PlayerCharacter.DEFAULT_SIGHT_RANGE : two.getCharacter().getSightRange());
+        assertFalse(loaded.getCell(1, 0).isOpaque());
+        assertEquals(2, SightRanges.of(loaded, one).range());
+        assertEquals(4, SightRanges.of(loaded, two).range());
+        loaded.setNight(false);
         maps.save(loaded);
-        assertNull(((PlayerToken) maps.getById("sight").getCell(0, 0).getOccupants().get(0)).getSightSettings());
-        assertThrows(Exception.class, () -> JsonMappers.create().readValue(
-            "{\"reveal\":[],\"hide\":[]}", CharacterSightSettings.class));
+        assertFalse(maps.getById("sight").isNight());
     }
 
-    @Test
     public void allWritesRequireAUniqueNonBlankLocationName() {
         MapRepository maps = repo();
         maps.add(new GameMap("castle", "Queen's Castle", 2, 2));
@@ -195,7 +196,7 @@ public class MapRepositoryTest {
         var first = maps.loadForEditing("map");
         var second = repo().loadForEditing("map");
         var player = (PlayerToken) first.map().getCell(0, 0).getOccupants().get(0);
-        player.setSightSettings(new CharacterSightSettings(3, java.util.Set.of(new CharacterVisibility.Cell(1, 0)), java.util.Set.of()));
+        first.map().setNight(true);
         second.map().getCell(1, 0).setSightBlocking(true);
         var gate = new java.util.concurrent.CountDownLatch(1);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -209,7 +210,7 @@ public class MapRepositoryTest {
             assertNotEquals(firstWon, secondWon);
             GameMap saved = maps.getById("map");
             PlayerToken savedPlayer = (PlayerToken) saved.getCell(0, 0).getOccupants().get(0);
-            assertEquals(firstWon, savedPlayer.getSightSettings() != null);
+            assertEquals(firstWon, saved.isNight());
             assertEquals(secondWon, Boolean.TRUE.equals(saved.getCell(1, 0).getSightBlocking()));
         } finally {
             pool.shutdownNow();

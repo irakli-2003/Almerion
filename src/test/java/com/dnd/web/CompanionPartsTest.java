@@ -1,7 +1,6 @@
 package com.dnd.web;
 
 import com.dnd.model.character.PlayerCharacter;
-import com.dnd.model.world.map.CharacterSightSettings;
 import com.dnd.model.world.map.CharacterVisibility;
 import com.dnd.model.world.map.GameMap;
 import com.dnd.model.world.map.MonsterToken;
@@ -33,11 +32,10 @@ public class CompanionPartsTest {
 
     @Test
     public void worldContainsOnlyWhatEachCharacterSees() {
-        GameMap map = new GameMap("map1", "Synthetic keep", 6, 1);
-        for (var row : map.getGrid()) for (var cell : row) cell.setSightBlocking(false);
-        map.getCell(3, 0).setSightBlocking(true);
+        GameMap map = new GameMap("map1", "Synthetic keep", 6, 2);
+        map.getCell(0, 1).setPassable(false);
         PlayerToken aria = player("pc-1", "Aria", "tok-aria");
-        aria.setSightSettings(new CharacterSightSettings(5, Set.of(), Set.of(new CharacterVisibility.Cell(2, 0))));
+        aria.getCharacter().setSightRange(1);
         map.placeObject(aria, 0, 0);
         MonsterToken near = new MonsterToken();
         near.setInstanceId("goblin-near");
@@ -45,15 +43,14 @@ public class CompanionPartsTest {
         MonsterToken hidden = new MonsterToken();
         hidden.setInstanceId("goblin-hidden");
         map.placeObject(hidden, 5, 0);
-        PlayerToken blind = player("pc-3", "Cato", "tok-cato");
-        blind.setSightSettings(null);
-        map.placeObject(blind, 4, 0);
 
         CompanionWorld world = CompanionWorlds.build(map, "scene", temp.getRoot().toPath(),
-            Map.of("pc-1", "Aria", "pc-2", "Bram", "pc-3", "Cato"), List.of("pc-1", "pc-2", "pc-3"));
+            Map.of("pc-1", "Aria", "pc-2", "Bram"), List.of("pc-1", "pc-2"));
         Frame frame = (Frame) world.views().get("pc-1");
-        assertEquals(Set.of(0, 1, 3), Set.copyOf(frame.cells().stream().map(Cell::x).toList()));
-        assertTrue(frame.cell(3, 0).orElseThrow().blocks());
+        assertTrue(frame.cell(1, 0).isPresent());
+        assertTrue(frame.cell(5, 0).isEmpty());
+        assertTrue(frame.cell(0, 1).orElseThrow().blocks());
+        assertFalse(frame.cell(0, 0).orElseThrow().blocks());
         assertEquals(Set.of("Aria", "Monster"), Set.copyOf(frame.tokens().stream().map(Token::label).toList()));
         Token self = frame.tokens().stream().filter(Token::self).findFirst().orElseThrow();
         assertEquals("Aria", self.label());
@@ -61,13 +58,41 @@ public class CompanionPartsTest {
         assertEquals("monster", frame.tokens().stream().filter(t -> !t.self()).findFirst().orElseThrow().kind());
         assertFalse(frame.tokens().stream().anyMatch(t -> t.x() == 5));
         assertEquals(new Unavailable("not_on_map"), world.views().get("pc-2"));
-        assertEquals(new Unavailable("sight_not_configured"), world.views().get("pc-3"));
 
         PlayerToken twin = player("pc-1", "Aria", "tok-twin");
-        twin.setSightSettings(CharacterSightSettings.initial());
-        map.placeObject(twin, 2, 0);
+        map.placeObject(twin, 2, 1);
         assertEquals(new Unavailable("ambiguous_token"), CompanionWorlds.build(map, "scene", temp.getRoot().toPath(),
             Map.of("pc-1", "Aria"), List.of("pc-1")).views().get("pc-1"));
+    }
+
+    @Test
+    public void framesCarryDimLevelsAndShadows() {
+        GameMap map = new GameMap("map1", "Hall", 9, 1);
+        PlayerToken aria = player("pc-1", "Aria", "tok-aria");
+        aria.getCharacter().setSightRange(2);
+        map.placeObject(aria, 0, 0);
+        MonsterToken far = new MonsterToken();
+        far.setInstanceId("goblin-far");
+        map.placeObject(far, 4, 0);
+        Path root = temp.getRoot().toPath();
+        Frame open = (Frame) CompanionWorlds.build(map, "scene", root, Map.of("pc-1", "Aria"), List.of("pc-1"))
+            .views().get("pc-1");
+        assertEquals(Set.of(0, 1, 2, 3, 4), Set.copyOf(open.cells().stream().map(Cell::x).toList()));
+        assertEquals(0, open.cell(2, 0).orElseThrow().dim());
+        assertTrue(open.cell(3, 0).orElseThrow().dim() > 0);
+        assertEquals(CharacterVisibility.DIM_LEVELS, open.cell(4, 0).orElseThrow().dim());
+        assertFalse("a fully dark square shows no token", open.tokens().stream().anyMatch(t -> t.x() == 4));
+        assertEquals(1, open.shadows().size());
+        assertEquals(4, open.shadows().get(0).x());
+
+        map.getCell(1, 0).setPassable(false);
+        Frame walled = (Frame) CompanionWorlds.build(map, "scene", root, Map.of("pc-1", "Aria"), List.of("pc-1"))
+            .views().get("pc-1");
+        assertEquals(Set.of(0, 1), Set.copyOf(walled.cells().stream().map(Cell::x).toList()));
+        assertTrue(walled.cell(1, 0).orElseThrow().blocks());
+        assertEquals(1, walled.shadows().size());
+        assertEquals(1, walled.shadows().get(0).x());
+        assertFalse(walled.shadows().get(0).points().isEmpty());
     }
 
     @Test

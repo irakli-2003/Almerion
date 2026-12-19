@@ -107,7 +107,7 @@ public final class CharacterVisibilityLifecycle {
         if (!scope.mapId().equals(map.getId()) || !scope.tokenId().equals(token.getInstanceId())) {
             throw new IllegalStateException("The selected map or token identity changed; select a new view.");
         }
-        return CharacterVisibility.calculateConfigured(scope.sceneId(), map, token);
+        return CharacterVisibility.calculate(scope.sceneId(), map, token);
     }
 
     private Invalidated failure(Scope invalidatedScope, RuntimeException error) {

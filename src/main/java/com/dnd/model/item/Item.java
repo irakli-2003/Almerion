@@ -44,6 +44,15 @@ public abstract class Item implements Printable, Pickable {
      * fixed objects such as shrines, doors, or quest-locked items.
      */
     private boolean pickable = true;
+    /** Cells added to the carrier's sight range while the item is equipped. */
+    private int sightBonus;
+    /** Equipped, it counts as a light the carrier holds (a torch, a lantern). */
+    private boolean lightSource;
+
+    public int getSightBonus() { return sightBonus; }
+    public void setSightBonus(int sightBonus) { this.sightBonus = sightBonus; }
+    public boolean isLightSource() { return lightSource; }
+    public void setLightSource(boolean lightSource) { this.lightSource = lightSource; }
 
     protected Item() {
     }

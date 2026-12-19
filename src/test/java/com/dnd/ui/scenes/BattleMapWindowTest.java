@@ -34,35 +34,6 @@ import static org.junit.Assert.*;
 public class BattleMapWindowTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
-    @Test public void battleMovementImmediatelyClearsEditorSightPreview() throws Exception {
-        runBattle((battle, map, battleStage) -> {
-            UiSession session = (UiSession) field(battle, "uiSession");
-            Stage primary = session.primaryStage();
-            classifyGrid(battle, map);
-            PlayerToken player = (PlayerToken) map.getCell(2, 2).getOccupants().getFirst();
-            configureSight(battle, player, 4);
-            session.setActiveMapId(map.getId());
-            Scene scene = new MapEditorScene(session).build();
-            primary.setScene(scene);
-            primary.show();
-            Canvas editor = (Canvas) scene.lookup("#map-editor-canvas");
-            editor.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            editor.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            Button preview = (Button) scene.lookup("#character-sight-preview");
-            Label status = (Label) scene.lookup("#character-sight-preview-status");
-            preview.fire();
-            assertTrue(status.getText().contains("Dark cells"));
-            Canvas canvas = (Canvas) field(battle, "canvas");
-            canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            canvas.getOnMouseDragged().handle(mouse(MouseButton.PRIMARY, 72, 120));
-            assertEquals(1, player.getPosition().getX());
-            assertFalse("The preview must clear before the next queued battle render",
-                status.getText().contains("Dark cells"));
-            canvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 72, 120));
-            primary.setScene(new Scene(new VBox()));
-        });
-    }
-
     @Test public void battleWallPaintingUsesTheGuardedSharedCell() throws Exception {
         runBattle((battle, map, stage) -> {
             button(stage, "Walls: off").fire();
@@ -147,28 +118,16 @@ public class BattleMapWindowTest {
             Canvas editor = (Canvas) scene.lookup("#map-editor-canvas");
             editor.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
             editor.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            ((Button) scene.lookup("#character-sight-preview")).fire();
-            Label status = (Label) scene.lookup("#character-sight-preview-status");
-            assertTrue(status.getText().contains("Dark cells"));
 
             var cell = map.getCell(0, 0);
             assertThrows(IllegalStateException.class, () -> cell.setSightBlocking(true));
             assertEquals(Boolean.FALSE, cell.getSightBlocking());
-            assertFalse(status.getText().contains("Dark cells"));
-            ((Button) scene.lookup("#character-sight-preview")).fire();
-            assertTrue(status.getText().contains("Dark cells"));
-            assertThrows(IllegalStateException.class, () -> player.setSightSettings(null));
-            assertNotNull(player.getSightSettings());
-            assertFalse(status.getText().contains("Dark cells"));
-            ((Button) scene.lookup("#character-sight-preview")).fire();
+            assertThrows(IllegalStateException.class, () -> player.setKind("player"));
             assertThrows(IllegalStateException.class, () -> player.getPosition().setX(1));
             assertEquals(2, player.getPosition().getX());
-            assertFalse(status.getText().contains("Dark cells"));
-            ((Button) scene.lookup("#character-sight-preview")).fire();
             assertThrows(IllegalStateException.class, () -> map.moveObject(player, 1, 2));
             assertEquals(2, player.getPosition().getX());
             assertTrue(map.getCell(2, 2).getOccupants().contains(player));
-            assertFalse(status.getText().contains("Dark cells"));
             assertThrows(IllegalStateException.class, () -> player.moveTo(map, 1, 2));
             assertThrows(IllegalStateException.class, () -> map.removeObject(player));
             assertThrows(IllegalStateException.class, () -> map.placeObject(new PlayerToken(), 0, 0));
@@ -251,8 +210,7 @@ public class BattleMapWindowTest {
             Scene scene = new MapEditorScene(session).build();
             primary.setScene(scene);
             primary.show();
-            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
-            ((ChoiceBox<?>) scene.lookup("#sight-classification-brush")).getSelectionModel().select(2);
+            ((ToggleButton) scene.lookup("#transparency-tool")).fire();
             var file = new com.dnd.data.CampaignPaths(session.campaignRoot()).mapsFile();
             byte[] original = java.nio.file.Files.readAllBytes(file);
             var mapper = com.dnd.data.JsonMappers.create();
@@ -288,8 +246,7 @@ public class BattleMapWindowTest {
             Scene scene = new MapEditorScene(session).build();
             primary.setScene(scene);
             primary.show();
-            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
-            ((ChoiceBox<?>) scene.lookup("#sight-classification-brush")).getSelectionModel().select(2);
+            ((ToggleButton) scene.lookup("#transparency-tool")).fire();
             Object owner = new Object();
             var before = new ArrayList<Boolean>();
             var present = new ArrayList<Boolean>();
@@ -334,8 +291,11 @@ public class BattleMapWindowTest {
 
     private static void configureSight(BattleMapWindow battle, PlayerToken player, int radius) throws Exception {
         var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
-        draft.mutateVisibility(() -> player.setSightSettings(
-            new CharacterSightSettings(radius, java.util.Set.of(), java.util.Set.of())));
+        draft.mutateVisibility(() -> {
+            PlayerCharacter character = player.getCharacter() != null ? player.getCharacter() : new PlayerCharacter();
+            character.setSightRange(radius);
+            player.setCharacter(character);
+        });
     }
 
     @Test public void editorAddedPlayerUsesLatestSheetBeforeBattleSave() throws Exception {
@@ -382,27 +342,6 @@ public class BattleMapWindowTest {
             assertEquals(4, token.getPosition().getX());
             assertEquals(1, TokenSupport.combatOf(token).getMovementUsed());
             assertNull(field(battle, "dragging"));
-            primary.setScene(new Scene(new VBox()));
-        });
-    }
-
-    @Test public void battleRemovalClearsEditorCharacterSightSelection() throws Exception {
-        runBattle((battle, map, battleStage) -> {
-            UiSession session = (UiSession) field(battle, "uiSession");
-            Stage primary = session.primaryStage();
-            session.setActiveMapId(map.getId());
-            Scene scene = new MapEditorScene(session).build();
-            primary.setScene(scene);
-            primary.show();
-            Canvas editorCanvas = (Canvas) scene.lookup("#map-editor-canvas");
-            editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            editorCanvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 120, 120));
-            assertFalse(scene.lookup("#character-sight-enabled").isDisable());
-            var token = map.getCell(2, 2).getOccupants().getFirst();
-            var draft = (com.dnd.data.LiveMapDrafts.Draft) field(battle, "draft");
-            draft.mutateVisibility(() -> map.removeObject(token));
-            draft.changed(battle);
-            assertTrue(scene.lookup("#character-sight-enabled").isDisable());
             primary.setScene(new Scene(new VBox()));
         });
     }
@@ -472,9 +411,7 @@ public class BattleMapWindowTest {
             var color = battleCanvas.snapshot(null, null).getPixelReader().getColor(216, 24);
             assertTrue("The editor's opaque drawing must be visible in the open battle", color.getRed() > .65);
 
-            ((ToggleButton) scene.lookup("#sight-classification-tool")).fire();
-            ((javafx.scene.control.ChoiceBox<?>) scene.lookup("#sight-classification-brush"))
-                .getSelectionModel().select(2);
+            ((ToggleButton) scene.lookup("#transparency-tool")).fire();
             editorCanvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 72, 72));
             assertEquals(Boolean.TRUE, map.getCell(1, 1).getSightBlocking());
 
@@ -775,7 +712,7 @@ public class BattleMapWindowTest {
             assertEquals(18, TokenSupport.combatOf(rabbit).getCurrentMana());
             assertEquals(13, TokenSupport.combatOf(first).getCurrentHitPoints());
             assertEquals(20, TokenSupport.combatOf(second).getCurrentHitPoints());
-            assertThrows(IllegalStateException.class, () -> ((PlayerToken) second).setSightSettings(null));
+            assertThrows(IllegalStateException.class, () -> ((PlayerToken) second).setKind("player"));
             assertThrows(IllegalStateException.class, () -> second.getPosition().setX(0));
             assertEquals(3, TokenSupport.combatOf(rabbit).cooldownFor("pocket_watch_rewind"));
             assertEquals(0, TokenSupport.combatOf(rabbit).cooldownFor("another-ability"));

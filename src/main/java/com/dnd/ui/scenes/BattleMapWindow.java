@@ -2853,6 +2853,8 @@ public class BattleMapWindow {
         ActiveEffect effect = new ActiveEffect(template.getId(), template.getName(), rounds.getValue(),
             damage.getValue(), healing.getValue(), "GM");
         effect.setDescription(template.getDescription());
+        effect.setSightBonus(template.getSightBonus());
+        effect.setLightSource(template.isLightSource());
         CombatState state = TokenSupport.combatOf(token);
         state.getActiveEffects().removeIf(current -> java.util.Objects.equals(current.getEffectId(), template.getId()));
         state.addEffect(effect);

@@ -17,7 +17,7 @@ import java.util.Set;
 public final class SyntheticCharacterProjectionFixture {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Comparator<Cell> CELL_ORDER = Comparator.comparingInt(Cell::x).thenComparingInt(Cell::y);
-    private static final Cell SECRET_CELL = new Cell(3, 1);
+    private static final Cell SECRET_CELL = new Cell(6, 0);
     private static final String SECRET_TERRAIN = "SYNTHETIC_HIDDEN_CELL_MARKER";
     private static final String SECRET_TOKEN = "SYNTHETIC_HIDDEN_TOKEN_MARKER";
     private static final String GM_NOTE = "SYNTHETIC_GM_METADATA_MARKER";
@@ -33,14 +33,14 @@ public final class SyntheticCharacterProjectionFixture {
     public static ObjectNode generate() {
         Object lock = new Object();
         synchronized (lock) {
-            GameMap map = new GameMap("synthetic-map", "Synthetic ruins", 6, 2);
+            GameMap map = new GameMap("synthetic-map", "Synthetic ruins", 10, 1);
             for (int x = 0; x < 6; x++) map.getCell(x, 0).setSightBlocking(false);
             PlayerToken a = token("hero-a", 1);
             PlayerToken b = token("hero-b", 1);
             PlayerToken sentry = token("sentry", 1);
             PlayerToken secret = token(SECRET_TOKEN, 1);
             map.placeObject(a, 0, 0);
-            map.placeObject(b, 4, 0);
+            map.placeObject(b, 9, 0);
             map.placeObject(sentry, 0, 0);
             map.placeObject(secret, SECRET_CELL.x(), SECRET_CELL.y());
             List<FixtureToken> tokens = List.of(new FixtureToken(a, "Amber", GM_NOTE),
@@ -59,7 +59,7 @@ public final class SyntheticCharacterProjectionFixture {
             aOutput.set("moved", snapshot(first.visible, tokens));
             bOutput.set("moved", snapshot(second.visible, tokens));
 
-            map.moveObject(a, 2, 0);
+            map.moveObject(a, 3, 0);
             aOutput.set("rehideDelta", first.refresh());
             bOutput.set("rehideDelta", second.refresh());
             aOutput.set("rehidden", snapshot(first.visible, tokens));
@@ -77,7 +77,9 @@ public final class SyntheticCharacterProjectionFixture {
     private static PlayerToken token(String id, int radius) {
         PlayerToken token = new PlayerToken();
         token.setInstanceId(id);
-        token.setSightSettings(new CharacterSightSettings(radius, Set.of(), Set.of()));
+        com.dnd.model.character.PlayerCharacter character = new com.dnd.model.character.PlayerCharacter();
+        character.setSightRange(radius);
+        token.setCharacter(character);
         return token;
     }
 

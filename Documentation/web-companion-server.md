@@ -172,7 +172,7 @@ data: {"reason":"revoked"}
 **Status and reconnection.**
 
 - **`status unavailable` is not terminal.** Keep the stream open and clear the display. A snapshot follows when the view is available again.
-  - The reasons are `not_on_map`, `ambiguous_token`, `sight_not_configured`, `sight_unavailable`, `map_too_large`, `too_many_tokens` and `directory_unavailable`.
+  - The reasons are `not_on_map`, `ambiguous_token`, `sight_unavailable`, `map_too_large`, `too_many_tokens` and `directory_unavailable`. Cells may carry `d` (dim level 1–8) and snapshots/deltas carry `shadows`: flat `[x1,y1,x2,y2,…]` polygons in cell units (≤1024; a delta includes them only when they changed).
 - **When to reconnect:** only on a seq gap, a dropped connection, or `closed shutdown`.
   - Use backoff of at least 2 s, then 4 s, and so on, up to 30 s.
   - A reconnect always starts with a new snapshot. There is no replay.

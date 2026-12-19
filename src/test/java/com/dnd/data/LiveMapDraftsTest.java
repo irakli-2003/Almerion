@@ -70,7 +70,6 @@ public class LiveMapDraftsTest {
         map.getCell(0, 0).setSightBlocking(false);
         var player = new com.dnd.model.world.map.PlayerToken();
         player.setInstanceId("hero");
-        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(2, java.util.Set.of(), java.util.Set.of()));
         map.placeObject(player, 0, 0);
         repos.maps().add(map);
         var draft = LiveMapDrafts.acquire(repos, "map");
@@ -137,7 +136,6 @@ public class LiveMapDraftsTest {
         var map = new GameMap("map", "Map", 2, 1);
         map.getCell(0, 0).setSightBlocking(false);
         var player = new com.dnd.model.world.map.PlayerToken();
-        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(1, java.util.Set.of(), java.util.Set.of()));
         map.placeObject(player, 0, 0);
         repos.maps().add(map);
         var draft = LiveMapDrafts.acquire(repos, "map");
@@ -242,9 +240,9 @@ public class LiveMapDraftsTest {
 
                 draft.mutateVisibility(() -> cell.setOccupants(java.util.List.of(player, player)));
                 draft.mutateVisibility(() -> cell.removeOccupant(player));
-                assertThrows(IllegalStateException.class, () -> player.setSightSettings(null));
+                assertThrows(IllegalStateException.class, () -> player.setKind("player"));
                 draft.mutateVisibility(() -> cell.removeOccupant(player));
-                player.setSightSettings(null);
+                player.setKind("player");
                 draft.mutateVisibility(() -> cell.addOccupant(player));
                 assertThrows(IllegalStateException.class, () -> player.getPosition().setY(0));
                 var alias = new com.dnd.model.world.map.PlayerToken();
@@ -304,7 +302,7 @@ public class LiveMapDraftsTest {
         var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         Thread worker = new Thread(() -> {
             try {
-                player.setSightSettings(null);
+                player.setKind("player");
                 failure.set(new AssertionError("Off-thread mutation was not rejected"));
             } catch (IllegalStateException expected) {
                 // The token is still owned while the move is in progress.
@@ -507,7 +505,6 @@ public class LiveMapDraftsTest {
         var initial = new GameMap("first", "First", 1, 1);
         initial.getCell(0, 0).setSightBlocking(false);
         var player = new com.dnd.model.world.map.PlayerToken();
-        player.setSightSettings(new com.dnd.model.world.map.CharacterSightSettings(0, java.util.Set.of(), java.util.Set.of()));
         initial.placeObject(player, 0, 0);
         initial.getDrawings().add(new com.dnd.model.world.map.Drawing("shape",
             com.dnd.model.world.map.Drawing.Type.LINE, "#ffffff", 1, false,

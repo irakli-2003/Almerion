@@ -1,5 +1,7 @@
 package com.dnd.web;
 
+import com.dnd.model.world.map.CharacterVisibility;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -17,6 +19,8 @@ public record CompanionWorld(Map<String, String> characterNames, Map<String, Vie
     /** With {@link #MAX_VISIBLE_TOKENS} this keeps every snapshot well under the 2 MiB event limit. */
     public static final int MAX_CELLS_PER_SIDE = 128;
     public static final int MAX_VISIBLE_TOKENS = 512;
+    /** Shadow polygons per snapshot; the nearest are kept. */
+    public static final int MAX_SHADOWS = 1024;
     public static final CompanionWorld EMPTY = new CompanionWorld(Map.of(), Map.of(), Art.NONE);
 
     public CompanionWorld {
@@ -25,19 +29,32 @@ public record CompanionWorld(Map<String, String> characterNames, Map<String, Vie
         Objects.requireNonNull(art);
     }
 
-    /** One visible square. {@code art} versions its picture, or is null when it has none. */
-    public record Cell(int x, int y, String terrain, boolean blocks, String art) { }
+    /**
+     * One visible square. {@code art} versions its picture, or is null when it has none. {@code dim}
+     * is 0 when sharp up to {@code CharacterVisibility.DIM_LEVELS} when almost dark.
+     */
+    public record Cell(int x, int y, String terrain, boolean blocks, String art, int dim) {
+        public Cell(int x, int y, String terrain, boolean blocks, String art) {
+            this(x, y, terrain, blocks, art, 0);
+        }
+    }
 
     /** A token in a visible square. {@code id} is internal and never leaves the server. */
     public record Token(String id, String label, int x, int y, String kind, boolean self) { }
 
     public sealed interface View permits Frame, Unavailable { }
 
-    public record Frame(String mapKey, String mapName, int width, int height, List<Cell> cells, List<Token> tokens)
-            implements View {
+    /** {@code shadows} are the areas hidden behind visible opaque squares, as polygons in cell units. */
+    public record Frame(String mapKey, String mapName, int width, int height, List<Cell> cells, List<Token> tokens,
+                        List<CharacterVisibility.Shadow> shadows) implements View {
         public Frame {
             cells = List.copyOf(cells);
             tokens = List.copyOf(tokens);
+            shadows = List.copyOf(shadows);
+        }
+
+        public Frame(String mapKey, String mapName, int width, int height, List<Cell> cells, List<Token> tokens) {
+            this(mapKey, mapName, width, height, cells, tokens, List.of());
         }
 
         public Optional<Cell> cell(int x, int y) {

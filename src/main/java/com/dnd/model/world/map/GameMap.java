@@ -766,6 +766,13 @@ public class GameMap implements Printable {
     public boolean isWorldMap() { return worldMap; }
     public void setWorldMap(boolean worldMap) { this.worldMap = worldMap; }
 
+    private boolean night;
+
+    /** True when the GM has set the map to darkness; characters then see less far. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+    public boolean isNight() { return night; }
+    public void setNight(boolean night) { requireVisibilityMutation(); this.night = night; }
+
     /** The link on square {@code (x, y)}, or null. */
     public MapPin linkAt(int x, int y) {
         for (MapPin link : mapLinks) {

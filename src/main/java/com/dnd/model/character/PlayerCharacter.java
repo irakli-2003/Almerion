@@ -11,6 +11,17 @@ import java.util.List;
 public class PlayerCharacter implements Printable {
     public static final int MIN_LEVEL = 1;
     public static final int MAX_LEVEL = 30;
+    public static final int DEFAULT_SIGHT_RANGE = 8;
+    public static final int MAX_SIGHT_RANGE = 32;
+
+    /** Base daytime sight range in cells, before race, class, item and effect bonuses. Always set. */
+    private int sightRange = DEFAULT_SIGHT_RANGE;
+
+    public int getSightRange() { return sightRange; }
+
+    public void setSightRange(int sightRange) {
+        this.sightRange = Math.max(1, Math.min(MAX_SIGHT_RANGE, sightRange));
+    }
 
     private String id;
     private String name;

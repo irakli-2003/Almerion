@@ -13,6 +13,17 @@ public class CharacterClass implements Printable {
     private List<String> primaryAbilities;
     private Map<String, Integer> savingThrowBonuses;
 
+    /** Cells added to every member's daytime sight range. */
+    private int sightBonus;
+
+    public int getSightBonus() {
+        return sightBonus;
+    }
+
+    public void setSightBonus(int sightBonus) {
+        this.sightBonus = sightBonus;
+    }
+
     public CharacterClass() {
     }
 

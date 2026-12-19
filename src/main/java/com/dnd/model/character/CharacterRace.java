@@ -9,6 +9,16 @@ public class CharacterRace implements Printable {
     private String description;
     private Map<String, Integer> abilityBonuses;
     private int speed;
+    /** Cells added to every member's daytime sight range. */
+    private int sightBonus;
+
+    public int getSightBonus() {
+        return sightBonus;
+    }
+
+    public void setSightBonus(int sightBonus) {
+        this.sightBonus = sightBonus;
+    }
 
     public CharacterRace() {
     }

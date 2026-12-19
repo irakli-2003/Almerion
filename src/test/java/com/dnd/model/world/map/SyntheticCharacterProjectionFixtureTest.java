@@ -19,10 +19,10 @@ public class SyntheticCharacterProjectionFixtureTest {
         assertEquals(Set.of("hero-a", "hero-b"), keys(recipients));
         JsonNode a = recipients.path("hero-a");
         JsonNode b = recipients.path("hero-b");
-        assertEquals(Set.of("0_0", "1_0"), keys(a.path("initial").path("cells")));
-        assertEquals(Set.of("0_0", "1_0", "2_0"), keys(a.path("moved").path("cells")));
-        assertEquals(Set.of("1_0", "2_0", "3_0"), keys(a.path("rehidden").path("cells")));
-        assertEquals(Set.of("3_0", "4_0", "5_0"), keys(b.path("initial").path("cells")));
+        assertEquals(Set.of("0_0", "1_0", "2_0"), keys(a.path("initial").path("cells")));
+        assertEquals(Set.of("0_0", "1_0", "2_0", "3_0"), keys(a.path("moved").path("cells")));
+        assertEquals(Set.of("1_0", "2_0", "3_0", "4_0", "5_0"), keys(a.path("rehidden").path("cells")));
+        assertEquals(Set.of("7_0", "8_0", "9_0"), keys(b.path("initial").path("cells")));
         assertEquals(Set.of("hero-a", "sentry"), keys(a.path("initial").path("tokens")));
         assertEquals(Set.of("hero-a", "sentry"), keys(a.path("moved").path("tokens")));
         assertEquals(Set.of("hero-a"), keys(a.path("rehidden").path("tokens")));
@@ -31,10 +31,10 @@ public class SyntheticCharacterProjectionFixtureTest {
         assertEquals(b.path("initial"), b.path("rehidden"));
         assertEquals(0, a.path("initial").path("tokens").path("hero-a").path("x").asInt());
         assertEquals(1, a.path("moved").path("tokens").path("hero-a").path("x").asInt());
-        assertEquals(2, a.path("rehidden").path("tokens").path("hero-a").path("x").asInt());
-        assertEquals(MAPPER.readTree("{\"reset\":false,\"revealed\":[\"2_0\"],\"hidden\":[]}"),
+        assertEquals(3, a.path("rehidden").path("tokens").path("hero-a").path("x").asInt());
+        assertEquals(MAPPER.readTree("{\"reset\":false,\"revealed\":[\"3_0\"],\"hidden\":[]}"),
             a.path("moveDelta"));
-        assertEquals(MAPPER.readTree("{\"reset\":false,\"revealed\":[\"3_0\"],\"hidden\":[\"0_0\"]}"),
+        assertEquals(MAPPER.readTree("{\"reset\":false,\"revealed\":[\"4_0\",\"5_0\"],\"hidden\":[\"0_0\"]}"),
             a.path("rehideDelta"));
         assertTrue(b.path("moveDelta").isNull());
         assertTrue(b.path("rehideDelta").isNull());
@@ -45,7 +45,7 @@ public class SyntheticCharacterProjectionFixtureTest {
             for (String stage : new String[] {"initial", "moved", "rehidden"}) {
                 JsonNode snapshot = recipient.path(stage);
                 assertEquals(Set.of("sceneName", "cells", "tokens"), keys(snapshot));
-                assertFalse(snapshot.path("cells").has("3_1"));
+                assertFalse(snapshot.path("cells").has("6_0"));
                 for (JsonNode cell : snapshot.path("cells")) {
                     assertEquals(Set.of("x", "y", "terrain"), keys(cell));
                 }

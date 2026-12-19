@@ -598,6 +598,8 @@ public final class CastResolver {
                     effect.isHealing() ? healingAmount : 0,
                     sourceName);
                 active.setDescription(effect.getDescription());
+                active.setSightBonus(effect.getSightBonus());
+                active.setLightSource(effect.isLightSource());
                 state.addEffect(active);
                 log.add(targetName + " is affected by " + active.getName()
                     + " for " + effect.getDurationRounds()
@@ -627,6 +629,8 @@ public final class CastResolver {
                 ActiveEffect condition = new ActiveEffect(effect.getId(), displayName(effect, action), rounds, 0, 0,
                     sourceName);
                 condition.setDescription(effect.getDescription());
+                condition.setSightBonus(effect.getSightBonus());
+                condition.setLightSource(effect.isLightSource());
                 state.addEffect(condition);
                 log.add(targetName + " is affected by " + condition.getName()
                     + " for " + rounds + (rounds == 1 ? " round." : " rounds."));

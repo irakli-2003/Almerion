@@ -150,8 +150,7 @@ public class SceneRouter {
         }
         // Time out only the UI wait. Interrupting Git could leave an index or merge half-written.
         closeSync.copy().orTimeout(closeWaitMillis, TimeUnit.MILLISECONDS).whenComplete((result, failure) -> Platform.runLater(() -> {
-            progress.setOnCloseRequest(null);
-            progress.close();
+            dismiss(progress);
             if (failure != null || result.outcome() != CampaignRepo.Outcome.SYNCED) {
                 leaving = false;
                 if (failure instanceof TimeoutException) {
@@ -167,6 +166,22 @@ public class SceneRouter {
             leaving = false;
             leave.run();
         }));
+    }
+
+    /**
+     * Closes the "syncing before closing" dialog. Dialog.close() is refused while its only button is
+     * disabled, which left the dialog on screen forever, so the button is enabled and the window hidden.
+     */
+    private static void dismiss(Alert progress) {
+        progress.setOnCloseRequest(null);
+        var ok = progress.getDialogPane().lookupButton(ButtonType.OK);
+        if (ok != null) ok.setDisable(false);
+        try {
+            progress.close();
+        } finally {
+            var scene = progress.getDialogPane().getScene();
+            if (scene != null && scene.getWindow() != null && scene.getWindow().isShowing()) scene.getWindow().hide();
+        }
     }
 
     /**

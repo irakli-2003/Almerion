@@ -1,0 +1,5 @@
+Map editor and live maps
+- The Map Editor has a new "Open in Battle" button that opens the map in the battle window as currently edited.
+- The "Live maps on the web" panel has an explicit "Stop hosting" button.
+- Windows now open large enough to show all their buttons and content, up to the size of the screen.
+- Fixed the "Syncing saved campaign changes before closing" window staying on screen at "Preparing sync" after the sync had finished.

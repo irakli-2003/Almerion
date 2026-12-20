@@ -148,6 +148,7 @@ public class MapEditorScene extends BaseScene {
             recoveryButton(),
             exportButton(),
             btn("View Map", () -> uiSession.getRouter().goTo(map.isWorldMap() ? SceneType.WORLD_MAP : SceneType.MAP_VIEW)),
+            battleButton(),
             zoomButton("−", "map-zoom-out", () -> setZoom(zoomTransform.getX() / 1.25)),
             zoomLabel,
             zoomButton("+", "map-zoom-in", () -> setZoom(zoomTransform.getX() * 1.25)),
@@ -1943,6 +1944,15 @@ public class MapEditorScene extends BaseScene {
     private Button recoveryButton() {
         Button button = btn("Save Copy...", () -> saveMapCopy(draft));
         button.setId("shared-map-recovery");
+        return button;
+    }
+
+    private Button battleButton() {
+        Button button = btn("Open in Battle", () -> new BattleMapWindow(this, uiSession, map.getId()).show());
+        button.setId("map-open-battle");
+        // The battle window shares this editor's unsaved draft, so the map opens as currently edited.
+        button.setVisible(!map.isWorldMap());
+        button.setManaged(button.isVisible());
         return button;
     }
 

@@ -68,6 +68,7 @@ public final class WebCompanionWindow {
     private final Label message = new Label();
     private final TextField link = new TextField();
     private final ToggleButton toggle = new ToggleButton("Host live maps");
+    private Button stopButton;
     private Stage stage;
     private boolean mayHost;
 
@@ -232,23 +233,29 @@ public final class WebCompanionWindow {
                 start(new CompanionHost.Options(portNumber, mode.getValue(), cloudflared.getText().trim(),
                     own.getText().trim()), map.getValue());
             } else {
-                toggle.setSelected(true);
-                CompanionHost host = CompanionHost.current();
-                if (host != null && !host.status().viewers().isEmpty() && !confirm("Stop hosting live maps?",
-                        host.status().viewers().size() + " player(s) are watching and will be disconnected."))
-                    return;
-                stopHosting();
-                toggle.setSelected(false);
-                renderStatus();
+                stopWithConfirm();
             }
         });
+        stopButton = owner.btn("Stop hosting", this::stopWithConfirm);
+        stopButton.setId("stop-hosting");
         FlowPane indicators = new FlowPane(16, 6, serverStatus, tunnelStatus, viewerStatus);
         message.setWrapText(true);
         message.setMaxWidth(640);
         hosting.getChildren().setAll(
             labelled("Shared map", map), labelled("Players connect through", mode), quick, own,
             labelled("Port", port),
-            new HBox(12, toggle, indicators), new HBox(8, link, copyLink), message);
+            new HBox(12, toggle, stopButton, indicators), new HBox(8, link, copyLink), message);
+        renderStatus();
+    }
+
+    private void stopWithConfirm() {
+        CompanionHost host = CompanionHost.current();
+        if (host != null && !host.status().viewers().isEmpty() && !confirm("Stop hosting live maps?",
+                host.status().viewers().size() + " player(s) are watching and will be disconnected.")) {
+            renderStatus();
+            return;
+        }
+        stopHosting();
         renderStatus();
     }
 
@@ -285,6 +292,7 @@ public final class WebCompanionWindow {
 
     private void renderStatus() {
         CompanionHost host = CompanionHost.current();
+        if (stopButton != null) stopButton.setDisable(host == null);
         if (host == null) {
             toggle.setSelected(false);
             serverStatus.setText("Server: off");

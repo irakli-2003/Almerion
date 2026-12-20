@@ -911,7 +911,7 @@ edits made in the editor; its confirmation explains this before proceeding.
   token casts no shadow: the first cell behind it is dimmed like the first cell
   past the range, and cells further behind get progressively dimmer. Players see only what is currently in view; the GM and the
   Projector still see the full map.
-- **Save Map** saves your changes. **View Map** shows the read-only view, where **Run Battle**
+- **Save Map** saves your changes. **Open in Battle** opens the map in the battle window as currently edited (unsaved changes included; not shown for world maps). **View Map** shows the read-only view, where **Run Battle**
   starts a fight.
 - If another process changed the same saved map, saving is refused. Keep the editor
   open and use **Save Copy...** to preserve your edits as a separate GM map;

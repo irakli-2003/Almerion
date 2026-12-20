@@ -240,7 +240,7 @@ These steps are for **the hosting laptop**, not a development machine.
 3. **Disable sleep while plugged in.** The app does not keep the system awake.
 4. **Start hosting.**
    - In the app, open **DM menu → People & communication → 🌐 Live maps on the web**.
-   - Pick the map, choose **Quick tunnel**, and turn on **Host live maps**.
+   - Pick the map, choose **Quick tunnel**, and turn on **Host live maps**. Use **Stop hosting** (or turn the toggle off) to stop sharing; you are asked first if players are watching.
    - The panel shows the `https://….trycloudflare.com` host address, the server and tunnel state, and connected players. Players go to the web origin and join from the campaign page; the host address on its own only shows a link there. Each player has **Disconnect** and **Revoke**.
    - Hosting never starts automatically.
 5. **Tunnel options.**

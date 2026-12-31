@@ -1310,7 +1310,7 @@ public class BattleMapWindow {
                 if (canPresent) {
                     Button show = new Button("", view);
                     show.setId("battle-present-portrait");
-                    show.setStyle("-fx-padding: 0; -fx-min-width: 0; -fx-cursor: hand;");
+                    show.setStyle("-fx-background-color: transparent; -fx-padding: 0; -fx-min-width: " + size + "; -fx-min-height: " + size + "; -fx-cursor: hand;");
                     String label = UiTranslator.text("Show portrait full screen");
                     show.setAccessibleText(label);
                     show.setTooltip(new Tooltip(label));

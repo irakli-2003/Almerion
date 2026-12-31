@@ -845,6 +845,28 @@ public class BattleMapWindowTest {
         });
     }
 
+    @Test public void longNameNeitherSquashesNorCoversThePortrait() throws Exception {
+        runBattle((battle, map, stage) -> {
+            var png = temp.getRoot().toPath().resolve("rabbit.png");
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(60, 60,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png.toFile());
+            var token = (MonsterToken) map.getCell(0, 0).getOccupants().getFirst();
+            token.getMonster().setImagePath("rabbit.png");
+            token.getMonster().setName("Commander of the Seventh Watch upon the Northern Walls of the Hidden City");
+            Canvas canvas = (Canvas) field(battle, "canvas");
+            canvas.getOnMousePressed().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            canvas.getOnMouseReleased().handle(mouse(MouseButton.PRIMARY, 12, 12));
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            var portrait = (Button) stage.getScene().lookup("#battle-present-portrait");
+            var row = (javafx.scene.layout.HBox) portrait.getParent();
+            var text = (VBox) row.getChildren().get(1);
+            assertTrue("portrait width " + portrait.getWidth(), portrait.getWidth() >= 56);
+            assertTrue(portrait.getLayoutX() + portrait.getWidth() <= text.getLayoutX());
+            assertTrue(text.getLayoutX() + text.getWidth() <= row.getWidth() + 1);
+        });
+    }
+
     @Test public void projectorMirrorsOnlyTheSelectedPlayerMovementGrid() throws Exception {
         runBattle((battle, map, stage) -> {
             var renderer = (com.dnd.ui.MapRenderer) field(battle, "renderer");

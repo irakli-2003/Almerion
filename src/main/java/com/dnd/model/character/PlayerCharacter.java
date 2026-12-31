@@ -212,6 +212,14 @@ public class PlayerCharacter implements Printable {
     public void setDescription(String description) { this.description = description; }
 
     /** True when {@code username} is the account this character belongs to, ignoring case. */
+    /**
+     * Free to browse: linked to no account and not kept for someone with a password. Deliberately not an
+     * {@code isX}/{@code getX} name, so it is never written into the character file.
+     */
+    public boolean freeToBrowse() {
+        return (ownerUsername == null || ownerUsername.isBlank()) && !hasPassword();
+    }
+
     public boolean isOwnedBy(String username) {
         return ownerUsername != null && username != null && ownerUsername.equalsIgnoreCase(username.trim());
     }

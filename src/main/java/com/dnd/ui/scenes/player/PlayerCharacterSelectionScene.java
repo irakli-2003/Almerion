@@ -4,7 +4,6 @@ import com.dnd.data.CampaignRepositories;
 import com.dnd.model.character.PlayerCharacter;
 import com.dnd.ui.SceneType;
 import com.dnd.ui.UiSession;
-import com.dnd.ui.scenes.BaseScene;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
@@ -12,7 +11,7 @@ import javafx.scene.layout.*;
 
 import java.util.List;
 
-public class PlayerCharacterSelectionScene extends BaseScene {
+public class PlayerCharacterSelectionScene extends PlayerSheetScene {
     public PlayerCharacterSelectionScene(UiSession uiSession) { super(uiSession); }
 
     @Override
@@ -65,18 +64,33 @@ public class PlayerCharacterSelectionScene extends BaseScene {
             uiSession.getRouter().goTo(SceneType.PLAYER_HOME);
         });
 
+        VBox sheet = new VBox(12);
+        list.getSelectionModel().selectedIndexProperty().addListener((o, old, now) -> {
+            sheet.getChildren().clear();
+            int idx = now.intValue();
+            PlayerCharacter pc = idx < 0 ? null
+                : PlayerVitalsPanel.availableCharacter(repos, players.get(idx).getId(), username);
+            if (pc == null) return;
+            if (pc.isOwnedBy(username) || pc.freeToBrowse()) showSheet(sheet, pc, repos);
+            else sheet.getChildren().add(body("This character is password protected, so its sheet is hidden."));
+        });
+
         content.getChildren().addAll(
             title("Choose Your Character"),
             subtitle("Campaign: " + uiSession.getSession().getCampaignContext().getName()),
             body(players.isEmpty()
                 ? "No characters are available to you in this session. Ask your GM to assign one to your account."
                 : assigned.isEmpty() ? "Waiting for a link? Ask your GM to assign your sheet, then refresh. "
-                    + "You can also pick an unassigned character you're playing."
+                    + "Select a character to read its sheet. You can also play an unassigned one."
                     : "Choose one of the characters your GM linked to your account."),
             list, passHint, passField, error, selectBtn,
-            btn("Refresh characters", () -> uiSession.getRouter().goTo(SceneType.PLAYER_CHARACTER_SELECTION))
+            btn("Refresh characters", () -> uiSession.getRouter().goTo(SceneType.PLAYER_CHARACTER_SELECTION)),
+            sheet
         );
-        root.getChildren().add(content);
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        root.getChildren().add(scroll);
         return wrapInScene(root);
     }
 }

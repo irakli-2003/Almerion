@@ -511,6 +511,8 @@ public final class WebCompanionWindow {
             this.gm = gm;
             this.draft = LiveMapDrafts.acquire(repos, mapId, HOLDER);
             draft.listen(listenerKey, this::refresh);
+            host.server().ifPresent(s -> s.setPlayerActions(
+                new com.dnd.web.CompanionPlayers(repos.campaignRoot(), mapId, host.assignments())));
             timer = new Timeline(new KeyFrame(Duration.seconds(1), e -> refresh()));
             timer.setCycleCount(Timeline.INDEFINITE);
             timer.play();

@@ -34,6 +34,20 @@ public final class MovementCalculator {
      *         square, or {@link #UNREACHABLE}. The starting square costs zero.
      */
     public static int[][] reachableFrom(GameMap map, MapObject token, int budget) {
+        return reachableFrom(map, token, budget, (x, y) -> true);
+    }
+
+    /** Whether a square may be stepped on, on top of the usual rules. */
+    @FunctionalInterface
+    public interface Squares {
+        boolean contains(int x, int y);
+    }
+
+    /**
+     * As {@link #reachableFrom(GameMap, MapObject, int)}, but only across {@code known} squares. A player's
+     * range is worked out from the squares they can see, so neither its shape nor its costs reveal the rest.
+     */
+    public static int[][] reachableFrom(GameMap map, MapObject token, int budget, Squares known) {
         int[][] cost = new int[map.getHeight()][map.getWidth()];
         for (int[] row : cost) {
             java.util.Arrays.fill(row, UNREACHABLE);
@@ -63,7 +77,7 @@ public final class MovementCalculator {
             for (int dir = 0; dir < DX.length; dir++) {
                 int nx = x + DX[dir];
                 int ny = y + DY[dir];
-                if (!inBounds(map, nx, ny)) continue;
+                if (!inBounds(map, nx, ny) || !known.contains(nx, ny)) continue;
 
                 GridCell cell = map.getCell(nx, ny);
                 if (!cell.isPassable() || holdsOtherCreature(cell, token)) continue;

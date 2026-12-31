@@ -138,6 +138,9 @@ details p { margin: 6px 0 2px; color: var(--dim); white-space: pre-wrap; }
       <div class="tabs" id="tabs"></div>
     </div>
     <div id="body"></div>
+    <div id="previewFoot" class="foot small dim hidden"><span data-t="Free character: read the sheet, then ask your GM for it."></span>
+      <br><button class="btn ghost" id="previewBack" style="margin-top:10px" data-t="Back"></button></div>
+    <div id="sessionParts">
     <button class="btn" id="upgradeOpen" style="margin-top:12px" data-t="Level up"></button>
     <section id="upgradePanel" class="card hidden" style="margin-top:10px">
       <p data-t="Level-up choices require GM approval. XP is unchanged until acceptance."></p>
@@ -172,11 +175,12 @@ details p { margin: 6px 0 2px; color: var(--dim); white-space: pre-wrap; }
     </section>
     <div class="foot small dim"><span data-t="Your GM manages the sheet. Level-up changes require approval."></span>
       <br><button class="btn ghost" id="logout" style="margin-top:10px" data-t="Log out"></button></div>
+    </div>
   </section>
 </div>
 <script>
 "use strict";
-let L = {}, token = null, es = null, data = null, prev = {}, tab = "Sheet", campaign = "";
+let freeId = null, L = {}, token = null, es = null, data = null, prev = {}, tab = "Sheet", campaign = "";
 let chatTimer = null, chatView = null, chatSelected = null, chatPending = null, chatBusy = false, chatGeneration = 0;
 let upgradeOptions = null, upgradeDraft = null, upgradePending = null, upgradeBusy = false;
 const $ = id => document.getElementById(id);
@@ -203,16 +207,17 @@ async function boot() {
 async function showLogin() {
   stopChat();
   stopStream(); token = null; localStorage.removeItem(storeKey());
+  setPreview(null);
   $("sheet").classList.add("hidden"); $("login").classList.remove("hidden");
   $("pwBox").classList.add("hidden"); $("charList").classList.remove("hidden");
   const list = await (await fetch("api/characters")).json();
   $("charList").innerHTML = list.length ? "" : `<div class="dim">${esc(t("Nothing here yet."))}</div>`;
   list.forEach(c => {
     const b = document.createElement("button");
-    b.className = "char" + (c.hasPassword ? "" : " locked");
-    b.innerHTML = `<span><b>${esc(c.name)}</b><br><span class="small dim">${esc(c.playerName)}</span></span>
+    b.className = "char" + (c.hasPassword || c.free ? "" : " locked");
+    b.innerHTML = `<span><b>${esc(c.name)}</b><br><span class="small dim">${esc(c.free ? t("Available") : c.playerName)}</span></span>
       <span class="tag">${esc(t("Level"))} ${c.level}</span>`;
-    b.onclick = () => pick(c);
+    b.onclick = () => c.free ? openPreview(c.id) : pick(c);
     $("charList").appendChild(b);
   });
 }
@@ -226,6 +231,24 @@ function pick(c) {
   $("signIn").onclick = () => signIn(c.id);
   $("pw").onkeydown = e => { if (e.key === "Enter") signIn(c.id); };
 }
+
+// A free character's sheet is read-only: no session, chat or level-up until the GM hands it over.
+function setPreview(id) {
+  freeId = id;
+  delete $("portrait").dataset.loaded; $("portrait").removeAttribute("src");
+  for (const part of ["sessionParts", "countdownSound", "status"]) $(part).classList.toggle("hidden", !!id);
+  $("previewFoot").classList.toggle("hidden", !id);
+}
+
+async function openPreview(id) {
+  const r = await fetch("api/free?id=" + encodeURIComponent(id)).catch(() => null);
+  if (!r || !r.ok) return showLogin();
+  data = await r.json(); prev = {}; tab = "Sheet";
+  setPreview(id);
+  $("login").classList.add("hidden"); $("sheet").classList.remove("hidden"); $("ended").classList.add("hidden");
+  render(); window.scrollTo(0, 0);
+}
+$("previewBack").onclick = () => showLogin();
 
 async function signIn(id) {
   const r = await fetch("api/login", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -688,7 +711,7 @@ function render() {
     t("Level") + " " + d.level, t("XP") + " " + d.xp].filter(Boolean).join(" · ");
   const img = $("portrait");
   if (d.portrait) {
-    if (!img.dataset.loaded) { img.src = "portrait?token=" + encodeURIComponent(token) + "&v=" + Date.now(); img.dataset.loaded = "1"; }
+    if (!img.dataset.loaded) { img.src = "portrait?" + (freeId ? "free=" + encodeURIComponent(freeId) : "token=" + encodeURIComponent(token)) + "&v=" + Date.now(); img.dataset.loaded = "1"; }
     img.classList.remove("hidden");
   } else img.classList.add("hidden");
 
@@ -748,7 +771,8 @@ function sheetTab(d) {
     card("Skills", `<ul class="list">${skills}</ul>`) +
     card("Sheet", `<ul class="list">${misc}</ul>`) +
     (d.effects.length ? card("Active effects", entries(d.effects, e => e.rounds > 0 ? e.rounds + " " + t("Rounds left") : "")) : "") +
-    textCard("Proficiencies & languages", d.proficiencies);
+    textCard("Proficiencies & languages", d.proficiencies) +
+    textCard("Description", d.description) + textCard("Backstory", d.backstory);
 }
 
 function combatTab(d) {

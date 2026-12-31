@@ -138,7 +138,8 @@ fight.
 4. Once you join, the campaign is listed with your role. When the GM is running a live
    session, click **Join Live Session**.
 5. Choose your character and click **Play This Character**. If the GM protected it with a
-   password, enter that first.
+   password, enter that first. No character yet? Select any available one to read its full
+   sheet and backstory below the list, then tell your GM which one you want.
 6. From your character's home screen you can **View Inventory**, **View Abilities**, open
    **My Profile** to upload a portrait and write your appearance, and return to the
    **Online Session**.
@@ -146,7 +147,8 @@ fight.
 **Playing at the same table?** If your GM hosts a *local network* session you don't need the
 app at all: open the address your GM gives you (for example `http://192.168.1.20:8765`) in any
 browser on a phone, tablet or computer on the same Wi-Fi. Pick your character and enter its
-password; your sheet then updates live as the GM changes it.
+password; your sheet then updates live as the GM changes it. Characters marked **Available**
+can be read without a password while you decide.
 
 Your GM controls stats, level, items and spells. Your portrait, name and appearance text are
 kept on your own computer.
@@ -966,6 +968,11 @@ Open it from a map link in your notes, or with **Run Battle**.
   As GM, select a token and right-click any empty square to relocate it, ignoring movement
   range and terrain without spending its movement. Drag the divider beside the left panel
   to resize the turn order and character details.
+- **Player highlights:** while the map is shared to the web, the player whose turn it is can click
+  a square, or drag across an area, to show where they want to go. The gold highlight appears on
+  the battle map, the player projector and every player's web map. Clicking it again removes it,
+  a new one replaces it, and it disappears when the turn ends. That player also sees the squares
+  they can still reach, limited to squares they can see, so walls and tokens in the dark stay secret.
 - **Defeat rewards:** Set a token's **Finisher XP** and optional **Shared XP**. These are separate
   from a character's own XP. Rewards are paid once per token, after it dies, not when it reaches
   0 HP. If the battle map cannot identify a finishing character, the GM chooses one. Each distinct
@@ -1056,8 +1063,9 @@ and passwords are never sent.
 Best when everyone sits at the same table. Players need no account and no app.
 
 1. Give each character a password. The Host Session screen lists every character with a
-   **Set password** / **Change password** button. Characters without a password can't be
-   opened.
+   **Set password** / **Change password** button. A character with no password and no linked
+   account counts as **available**: anyone on the network can read its sheet and backstory to
+   help them choose, but can't play it. Set a password to hide it. GM notes are never shown.
 2. Click **Start local session**. Under the adapter connected to your players' network, use
    **Copy** to share its link, such as `http://192.168.1.20:8765`. If you change networks,
    click **Refresh network links**.

@@ -226,6 +226,66 @@ public class CompanionServerTest {
     }
 
     @Test
+    public void currentPlayerHighlightsSquaresAndOthersCannot() throws Exception {
+        FakePlayers players = new FakePlayers();
+        server.setPlayerActions(players);
+        String alice = session("alice");
+        String path = "/api/v1/characters/" + publicId(PC1) + "/highlight";
+        String square = "{\"x\":3,\"y\":4,\"width\":2,\"height\":1}";
+        assertError(send("POST", path, alice, square), 409, "not_your_turn");
+
+        Frame idle = (Frame) world(1).views().get(PC1);
+        Sse sse = stream(alice, PC1);
+        assertFalse(sse.next().data.path("turn").path("yours").asBoolean());
+        server.publish(world(1, Map.of(PC1, new Frame(idle.mapKey(), idle.mapName(), 10, 10, idle.cells(), idle.tokens(),
+            List.of(), new CompanionWorld.Turn(true, List.of(new CompanionWorld.Square(2, 1)), new CompanionWorld.Area(3, 4, 2, 1))))));
+        JsonNode turn = sse.next().data.path("turn");
+        assertEquals("{\"yours\":true,\"range\":[2,1],\"highlight\":{\"x\":3,\"y\":4,\"width\":2,\"height\":1}}", turn.toString());
+
+        assertEquals(204, send("POST", path, alice, square).statusCode());
+        assertEquals(new CompanionWorld.Area(3, 4, 2, 1), players.area);
+        assertError(send("POST", path, alice, "{\"x\":9,\"y\":0,\"width\":2,\"height\":1}"), 400, "bad_request");
+        assertError(send("POST", path, alice, "{\"x\":\"1\"}"), 400, "bad_request");
+        assertError(send("POST", path, session("bob"), square), 404, "not_assigned");
+        assertEquals(204, send("DELETE", path, alice, "").statusCode());
+        assertNull(players.area);
+    }
+
+    @Test
+    public void onlyPlayersWithoutACharacterBrowseFreeOnes() throws Exception {
+        server.setPlayerActions(new FakePlayers());
+        assertError(get("/api/v1/free-characters", null), 401, "unauthenticated");
+        assertError(get("/api/v1/free-characters", session("alice")), 403, "has_character");
+        assertError(get("/api/v1/free-characters/" + publicId("pc-free"), session("alice")), 403, "has_character");
+
+        member(store, CAMPAIGN, "dana", "uid-dana", "PLAYER", 1);
+        String dana = session("dana");
+        JsonNode list = JSON.readTree(get("/api/v1/free-characters", dana).body()).path("characters");
+        assertEquals(1, list.size());
+        assertEquals("Cara", list.get(0).path("name").asText());
+        String id = list.get(0).path("characterId").asText();
+        assertEquals("Cara", JSON.readTree(get("/api/v1/free-characters/" + id, dana).body()).path("name").asText());
+        assertError(get("/api/v1/free-characters/" + publicId(PC1), dana), 404, "not_available");
+        assertError(get("/api/v1/free-characters/" + id + "/portrait", dana), 404, "not_available");
+    }
+
+    private static final class FakePlayers implements CompanionServer.PlayerActions {
+        volatile CompanionWorld.Area area;
+
+        @Override public boolean highlight(String characterId, CompanionWorld.Area area) {
+            this.area = area;
+            return true;
+        }
+        @Override public List<CompanionServer.FreeCharacter> freeCharacters() {
+            return List.of(new CompanionServer.FreeCharacter("pc-free", "Cara", "Elf", "Ranger", 2));
+        }
+        @Override public java.util.Optional<com.fasterxml.jackson.databind.node.ObjectNode> freeSheet(String id) {
+            return id.equals("pc-free") ? java.util.Optional.of(JSON.createObjectNode().put("name", "Cara")) : java.util.Optional.empty();
+        }
+        @Override public java.util.Optional<Path> freePortrait(String id) { return java.util.Optional.empty(); }
+    }
+
+    @Test
     public void unavailableIsNotTerminalAndAFreshSnapshotFollows() throws Exception {
         Sse sse = stream(session("alice"), PC1);
         String first = sse.next().data.path("streamId").asText();
@@ -615,6 +675,11 @@ public class CompanionServerTest {
     private HttpResponse<String> post(String path, String bearer) throws Exception {
         return http.send(request(path, bearer).header("Origin", WEB_ORIGIN).POST(HttpRequest.BodyPublishers.noBody()).build(),
             HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> send(String method, String path, String bearer, String body) throws Exception {
+        return http.send(request(path, bearer).header("Origin", WEB_ORIGIN)
+            .method(method, HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static void assertError(HttpResponse<String> response, int status, String code) throws Exception {

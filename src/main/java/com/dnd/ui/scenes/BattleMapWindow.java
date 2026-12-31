@@ -391,6 +391,7 @@ public class BattleMapWindow {
                 }
             }
             battleOpen = false;
+            BattleTurns.unlistenHighlights(this);
             if (BattleTurns.clear(repos.campaignRoot(), this)) notifyTurnChange();
             com.dnd.sync.CampaignSyncService.shared().battle(false);
             battleCounted = false;
@@ -400,6 +401,7 @@ public class BattleMapWindow {
             com.dnd.ui.music.MusicPlayer.get().endCombat(musicLibrary(), null);
         });
         battleOpen = true;
+        BattleTurns.listenHighlights(this, () -> javafx.application.Platform.runLater(this::render));
         stage.show();
         publishTurns();
         com.dnd.ui.music.MusicPlayer.get().playMapMusic(musicLibrary(), map.getMusicPlaylistId());
@@ -1171,6 +1173,7 @@ public class BattleMapWindow {
         publishTurns();
         decorations.currentTurn = initiative.current();
         if (roundLabel != null) roundLabel.setText("Round " + initiative.round());
+        decorations.highlight = BattleTurns.highlight(repos.campaignRoot(), map.getId());
         renderer.render(canvas, map, decorations);
         if (projector != null) projector.update(map, decorations);
         draft.changed(this);

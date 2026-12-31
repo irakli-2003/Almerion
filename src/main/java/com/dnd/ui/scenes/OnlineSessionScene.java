@@ -123,7 +123,7 @@ public class OnlineSessionScene extends BaseScene {
                 body("These links use HTTP. If a browser changes the address to HTTPS, re-enter the full http:// link. "
                     + "Use local hosting only on a trusted network."),
                 sectionLabel("Character passwords"),
-                body("Each player picks their character and types its password. A character without a password can't be opened."));
+                body("Each player picks their character and types its password. Anyone on the network can read a character that has no password and no linked account; set a password to hide it."));
             CampaignRepositories repos = new CampaignRepositories(context.getPath());
             VBox list = new VBox(6);
             fillPasswords(list, repos);

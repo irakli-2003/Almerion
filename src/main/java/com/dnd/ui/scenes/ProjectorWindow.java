@@ -96,6 +96,7 @@ public class ProjectorWindow {
     public void update(GameMap map, MapRenderer.Decorations gmView) {
         this.map = map;
         decorations.currentTurn = gmView.currentTurn;
+        decorations.highlight = gmView.highlight;
         decorations.reachable = gmView.selected instanceof PlayerToken ? gmView.reachable : null;
         boolean visible = isPlayerRange(gmView.rangeOrigin, gmView.rangeCells);
         decorations.rangeOrigin = visible ? gmView.rangeOrigin : null;

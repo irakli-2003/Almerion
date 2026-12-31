@@ -166,10 +166,15 @@ public class CampaignSelectionScene extends BaseScene {
         invite.disableProperty().bind(openBtn.disableProperty());
         members.disableProperty().bind(openBtn.disableProperty());
         FlowPane campaignActions = new FlowPane(10, 8, openBtn, createBtn, invite, members,
-            btn("Join Campaign", () -> showCampaignInvitations(reload)));
+            tour("tour-join", btn("Join Campaign", () -> showCampaignInvitations(reload))));
         VBox transferGroup = toolGroup("Backups & transfer", exportBtn, importBtn, restoreBtn);
         VBox management = toolGroup("Campaign management", deleteBtn);
         VBox remoteMemberships = new VBox(8);
+        tour("tour-campaigns", mine);
+        tour("tour-create", createBtn);
+        tour("tour-invite", invite);
+        tour("tour-github", githubGroup);
+        tour("tour-backups", transferGroup);
 
         content.getChildren().addAll(status, mine, campaignActions, remoteMemberships, githubGroup, transferGroup, management,
             unclaimedBox);

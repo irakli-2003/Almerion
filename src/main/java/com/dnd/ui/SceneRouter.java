@@ -95,6 +95,7 @@ public class SceneRouter {
         }
         currentType = type;
         stage.setScene(scene);
+        if (uiSession.isLoggedIn()) Tutorial.showFor(type, scene, uiSession.getCurrentUser().getUsername());
     }
 
     /** Run a navigation, role change or exit only after the linked GM campaign has synced. */

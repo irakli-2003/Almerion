@@ -144,6 +144,12 @@ public abstract class BaseScene {
         return b;
     }
 
+    /** Marks a control the first-login tutorial points at ({@link com.dnd.ui.Tutorial}). */
+    protected static <T extends javafx.scene.Node> T tour(String id, T node) {
+        node.setId(id);
+        return node;
+    }
+
     protected Button dangerBtn(String text, Runnable action) {
         Button b = new Button(text);
         b.getStyleClass().add("danger-button");

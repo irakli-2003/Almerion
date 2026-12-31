@@ -104,7 +104,7 @@ Your campaigns and settings are **not** deleted. They stay in your data folder (
 ## 4. Quick start for Game Masters
 
 This walkthrough takes about ten minutes and gets you from installing the app to running a first
-fight.
+fight. The app also shows a short tutorial the first time you log in; see [Tutorial and guide](#tutorial-and-guide).
 
 1. **Create an account.** On the login screen, click **Create an account**. Enter a username,
    email and password (at least 6 characters), then verify your email (see
@@ -428,6 +428,18 @@ The GM menu is the home screen of an open campaign. Its header reads
 | **🎵 Music** | Play, pause, skip and stop controls, plus **Music Panel** |
 | **☻ Players** | A card per character with name, level, player and HP. Scroll with ◀ / ▶. Click a card to open the character. **Create Character** starts the wizard. |
 | **🏰 Worldbuilding** | Every catalogue, grouped: *Creatures* (NPCs, Monsters, Beasts), *Places* (Places, Maps), *Items & Lore* (Items, Books, Alchemy Ingredients), *Magic & Rules* (Spells, Effects, Damage Types, Dice), *Peoples* (Classes, Races, Languages) |
+
+### Tutorial and guide
+
+**Tutorial.** The first time an account opens the role screen, Campaign Selection, the GM menu and the player's
+**My Campaigns** screen, the app points at the main buttons one by one. **Next** and **Back** move between tips,
+**Done** finishes the current screen, and **Skip tutorial** (or Esc) ends the tutorial for every screen. What each
+account has seen is kept on this computer in `data/tutorial.json`, so a new computer shows the tutorial again.
+
+**Guide.** **📖 Guide**, at the top right of the GM menu, explains how each task is done, from the first game to
+battles, hosting and backups. Search it by any word. It stays open beside the app while you work.
+**Take the tutorial again** starts the tutorial over from the GM menu; the other screens show their tips the next
+time you open them.
 
 ---
 

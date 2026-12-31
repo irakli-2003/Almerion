@@ -101,10 +101,11 @@ public class PlayerOnlineSessionScene extends BaseScene {
         tokenPane.setExpanded(false);
         tokenPane.setMaxWidth(640);
 
+        tour("tour-my-campaigns", mine);
         content.getChildren().addAll(
             title("My Campaigns"),
             body("Campaigns you've been accepted into. When the GM starts a live session, join it from here."),
-            mine, error, invites, new HBox(10, btn("Join Campaign", joinCampaign),
+            mine, error, invites, new HBox(10, tour("tour-join", btn("Join Campaign", joinCampaign)),
                 btn("Refresh", () -> uiSession.getRouter().goTo(SceneType.PLAYER_ONLINE_SESSION))), pending,
             tokenPane
         );

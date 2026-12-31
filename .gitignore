@@ -29,6 +29,7 @@
 # Machine-translation cache and UI settings (per user)
 /data/translations/
 /data/settings.json
+/data/tutorial.json
 
 # Linked GitHub account for campaign sync (per OS user, token encrypted on Windows; never committed)
 /data/github/

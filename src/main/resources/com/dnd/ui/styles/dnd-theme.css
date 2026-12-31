@@ -648,3 +648,18 @@
     -fx-background-radius: 4px;
     -fx-padding: 8;
 }
+.tutorial-frame {
+    -fx-fill: transparent;
+    -fx-stroke: #c9a84c;
+    -fx-stroke-width: 2.5px;
+    -fx-arc-width: 8px;
+    -fx-arc-height: 8px;
+}
+.tutorial-card {
+    -fx-background-color: #16213e;
+    -fx-border-color: #c9a84c;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+    -fx-padding: 14 16 14 16;
+}

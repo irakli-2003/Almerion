@@ -23,9 +23,9 @@ public class LandingScene extends BaseScene {
                 ? "Logged in as " + uiSession.getCurrentUser().getUsername() + " - choose your role to begin"
                 : "Choose your role to begin"),
             spacer(),
-            btn("Game Master", () -> PlayerModeUi.enterGm(this)),
+            tour("tour-gm", btn("Game Master", () -> PlayerModeUi.enterGm(this))),
             // Players don't pick a campaign: the GM hosts one and their token grants entry to it.
-            btn("Player", () -> PlayerModeUi.enterPlayer(this)),
+            tour("tour-player", btn("Player", () -> PlayerModeUi.enterPlayer(this))),
             spacer(),
             btn("Log Out", () -> { uiSession.setCurrentUser(null); uiSession.getRouter().goTo(SceneType.LOGIN); })
         );
@@ -35,7 +35,7 @@ public class LandingScene extends BaseScene {
             versionLabel.getStyleClass().add("muted-label");
             root.getChildren().add(versionLabel);
         }
-        LanguagePicker.pinTopRight(root);
+        tour("tour-language", LanguagePicker.pinTopRight(root));
 
         return wrapInScene(root);
     }

@@ -55,6 +55,10 @@ public class DmMenuScene extends BaseScene {
             header.getChildren().add(GitHubSyncUi.statusBadge(this, uiSession.campaignRoot()));
         }
 
+        Button guide = tour("tour-guide", btn("📖 Guide", () -> GuideWindow.open(this)));
+        guide.setMinWidth(Region.USE_PREF_SIZE);
+        header.getChildren().addAll(hSpacer(), guide);
+
         content.getChildren().add(header);
 
         ensureWorldMap();
@@ -93,19 +97,19 @@ public class DmMenuScene extends BaseScene {
 
     /** "Run the Session": everything used while actually playing at the table. */
     private VBox sessionSection() {
-        VBox navigation = toolGroup("Session preparation",
+        VBox navigation = tour("tour-prepare", toolGroup("Session preparation",
             btn("📜 Open Storyline", () -> uiSession.getRouter().goTo(SceneType.STORYLINE)),
             btn("GM lore book", () -> LoreBookUi.open(this)),
-            btn("World Map", () -> uiSession.getRouter().goTo(SceneType.WORLD_MAP)));
+            btn("World Map", () -> uiSession.getRouter().goTo(SceneType.WORLD_MAP))));
         VBox communication = toolGroup("People & communication",
-            btn("👥 Members", () -> MembersWindow.open(this, uiSession.campaignRoot(),
-                uiSession.getCurrentUser() == null ? "" : uiSession.getCurrentUser().getUsername())),
+            tour("tour-members", btn("👥 Members", () -> MembersWindow.open(this, uiSession.campaignRoot(),
+                uiSession.getCurrentUser() == null ? "" : uiSession.getCurrentUser().getUsername()))),
             btn("Notifications", () -> PrivateFilesUi.notifications(this)),
             SessionChatUi.button(this),
             UpgradeRequestsUi.button(this));
         VBox play = toolGroup("At the table",
-            btn("📡 Host Session" + (uiSession.getSession().isOnline() || com.dnd.lan.LanSessionServer.current() != null ? "  ●" : ""),
-                () -> uiSession.getRouter().goTo(SceneType.DM_ONLINE_SESSION)),
+            tour("tour-host", btn("📡 Host Session" + (uiSession.getSession().isOnline() || com.dnd.lan.LanSessionServer.current() != null ? "  ●" : ""),
+                () -> uiSession.getRouter().goTo(SceneType.DM_ONLINE_SESSION))),
             btn("Rest…", () -> PartyRestUi.show(this, new CampaignRepositories(uiSession.campaignRoot()),
                 message -> showInfo("Party rest", message))),
             btn("🖨 Print Character Sheets", () -> {
@@ -131,7 +135,7 @@ public class DmMenuScene extends BaseScene {
         row.setAlignment(Pos.CENTER_LEFT);
         row.getChildren().addAll(com.dnd.ui.components.MusicQuickControls.create());
         row.getChildren().add(btn("Music Panel", () -> MusicPanel.open(this, uiSession.campaignRoot())));
-        return card("🎵 Music", row);
+        return tour("tour-music", card("🎵 Music", row));
     }
 
     /** Worldbuilding categories, grouped by what they describe. */
@@ -176,7 +180,7 @@ public class DmMenuScene extends BaseScene {
         }
         VBox card = card("🏰 Worldbuilding", groups);
         groups.prefWrapLengthProperty().bind(card.widthProperty().subtract(30));
-        return card;
+        return tour("tour-world", card);
     }
 
     /** "Players": horizontally scrollable row of mini character cards, with scroll arrows. */
@@ -225,7 +229,7 @@ public class DmMenuScene extends BaseScene {
         section.getChildren().add(scrollRow);
         VBox card = new VBox(10, headingRow, section);
         card.getStyleClass().add("dm-card");
-        return card;
+        return tour("tour-players", card);
     }
 
     private VBox playerCard(PlayerCharacter pc, CampaignRepositories repos) {

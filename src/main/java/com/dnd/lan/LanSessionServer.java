@@ -49,8 +49,8 @@ import java.util.function.Function;
  * <p>The sheet is view only: everything still happens in the GM's app, and the page updates
  * by itself (Server-Sent Events) whenever the campaign files change, e.g. when a character
  * takes damage on the battle map, spends a slot or gains XP. A player signs in by picking
- * their character and typing the password the GM set for it; a character without a
- * password cannot be opened, so nobody can peek at someone else's sheet.</p>
+ * their character and typing the password the GM set for it. A character with no password and
+ * no linked account is free: anyone may read its sheet before choosing, but not play it.</p>
  *
  * <p>Built on the JDK's own HTTP server, so it adds no library to the app.</p>
  */
@@ -89,6 +89,7 @@ public final class LanSessionServer {
         "Delivery may already have happened. Discard this retry and check the conversation before sending again?",
         "Level up", "Level-up choices require GM approval. XP is unchanged until acceptance.", "Check request status",
         "Your GM manages the sheet. Level-up changes require approval.",
+        "Available", "Description", "Backstory", "Free character: read the sheet, then ask your GM for it.",
         "Level-up request", "pending", "accepted", "declined", "Upgrade request failed.",
         "The hosting GM needs to update Almerion.", "1. Ability improvements", "Available points", "Maximum score",
         "Next: class upgrade", "Points remaining", "2. Class upgrade tree", "Choose a class upgrade",
@@ -301,6 +302,7 @@ public final class LanSessionServer {
                 case "/", "/index.html" -> page(ex);
                 case "/api/info" -> json(ex, 200, info());
                 case "/api/characters" -> json(ex, 200, characters());
+                case "/api/free" -> freeSheet(ex);
                 case "/api/login" -> login(ex);
                 case "/api/sheet" -> sheet(ex);
                 case "/api/events" -> events(ex);
@@ -352,6 +354,7 @@ public final class LanSessionServer {
             n.put("playerName", pc.getPlayerName() == null ? "" : pc.getPlayerName());
             n.put("level", Math.max(1, pc.getLevel()));
             n.put("hasPassword", pc.hasPassword());
+            n.put("free", pc.freeToBrowse());
         }
         return out;
     }
@@ -419,6 +422,21 @@ public final class LanSessionServer {
             return;
         }
         json(ex, 200, sheetOf(pc));
+    }
+
+    /** Read-only sheet of a character nobody has taken yet, open to anyone choosing one. */
+    private void freeSheet(HttpExchange ex) throws IOException {
+        PlayerCharacter pc = free(query(ex).get("id"));
+        if (pc == null) {
+            text(ex, 404, "That character isn't available");
+            return;
+        }
+        json(ex, 200, LanSheet.preview(pc, new CampaignRepositories(campaignRoot), campaignName, translate, mapper));
+    }
+
+    private PlayerCharacter free(String id) {
+        PlayerCharacter pc = find(id);
+        return pc != null && pc.freeToBrowse() ? pc : null;
     }
 
     ObjectNode sheetOf(PlayerCharacter pc) {
@@ -505,35 +523,17 @@ public final class LanSessionServer {
     }
 
     private void portrait(HttpExchange ex) throws IOException {
-        PlayerCharacter pc = authorised(ex);
-        Path file = pc == null ? null : portraitFile(pc.getImagePath());
+        PlayerCharacter pc = query(ex).containsKey("free") ? free(query(ex).get("free")) : authorised(ex);
+        Path file = pc == null ? null : LanSheet.portraitFile(campaignRoot, pc.getImagePath());
         if (file == null) {
             text(ex, 404, "No picture");
             return;
         }
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        String type = name.endsWith(".png") ? "image/png" : name.endsWith(".gif") ? "image/gif"
-            : name.endsWith(".webp") ? "image/webp" : "image/jpeg";
         byte[] body = Files.readAllBytes(file);
-        ex.getResponseHeaders().set("Content-Type", type);
+        ex.getResponseHeaders().set("Content-Type", LanSheet.imageType(file));
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         ex.sendResponseHeaders(200, body.length);
         ex.getResponseBody().write(body);
-    }
-
-    /** The character's picture, only if it is an image file inside the campaign folder. */
-    private Path portraitFile(String imagePath) {
-        if (imagePath == null || imagePath.isBlank()) return null;
-        try {
-            Path base = campaignRoot.toAbsolutePath().normalize();
-            Path p = base.resolve(imagePath).normalize();
-            String name = p.getFileName().toString().toLowerCase(Locale.ROOT);
-            boolean image = name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
-                || name.endsWith(".gif") || name.endsWith(".webp");
-            return image && p.startsWith(base) && Files.isRegularFile(p) ? p : null;
-        } catch (RuntimeException e) {
-            return null;
-        }
     }
 
     private PlayerCharacter authorised(HttpExchange ex) {

@@ -44,17 +44,33 @@ public record CompanionWorld(Map<String, String> characterNames, Map<String, Vie
 
     public sealed interface View permits Frame, Unavailable { }
 
+    /** A rectangle of squares the player whose turn it is points at. */
+    public record Area(int x, int y, int width, int height) { }
+
+    /**
+     * What the current battle turn means for one viewer. {@code yours} lets them highlight squares, {@code range}
+     * holds the visible squares they can still reach, and {@code highlight} (or null) is shown to everyone.
+     */
+    public record Turn(boolean yours, List<Square> range, Area highlight) {
+        public static final Turn NONE = new Turn(false, List.of(), null);
+
+        public Turn { range = List.copyOf(range); }
+    }
+
+    public record Square(int x, int y) { }
+
     /** {@code shadows} are the areas hidden behind visible opaque squares, as polygons in cell units. */
     public record Frame(String mapKey, String mapName, int width, int height, List<Cell> cells, List<Token> tokens,
-                        List<CharacterVisibility.Shadow> shadows) implements View {
+                        List<CharacterVisibility.Shadow> shadows, Turn turn) implements View {
         public Frame {
             cells = List.copyOf(cells);
             tokens = List.copyOf(tokens);
             shadows = List.copyOf(shadows);
+            Objects.requireNonNull(turn);
         }
 
         public Frame(String mapKey, String mapName, int width, int height, List<Cell> cells, List<Token> tokens) {
-            this(mapKey, mapName, width, height, cells, tokens, List.of());
+            this(mapKey, mapName, width, height, cells, tokens, List.of(), Turn.NONE);
         }
 
         public Optional<Cell> cell(int x, int y) {

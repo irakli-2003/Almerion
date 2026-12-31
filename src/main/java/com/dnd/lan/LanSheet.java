@@ -21,6 +21,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -231,6 +233,36 @@ public final class LanSheet {
         root.put("features", nz(sheet.getExtraFeatures()));
         root.put("notes", nz(sheet.getNotes()));
         return root;
+    }
+
+    /** The whole sheet with the character's story, for players choosing among free characters. */
+    public static ObjectNode preview(PlayerCharacter pc, CampaignRepositories repos, String campaign,
+                                     Function<String, String> tr, ObjectMapper mapper) {
+        ObjectNode root = build(pc, repos, campaign, tr, mapper);
+        root.put("description", nz(pc.getDescription()));
+        root.put("backstory", nz(pc.getBackstory()));
+        return root;
+    }
+
+    /** A character's picture, only if it is an image file inside the campaign folder; otherwise null. */
+    public static Path portraitFile(Path campaignRoot, String imagePath) {
+        if (blank(imagePath)) return null;
+        try {
+            Path base = campaignRoot.toAbsolutePath().normalize();
+            Path p = base.resolve(imagePath).normalize();
+            String name = p.getFileName().toString().toLowerCase(Locale.ROOT);
+            boolean image = name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
+                || name.endsWith(".gif") || name.endsWith(".webp");
+            return image && p.startsWith(base) && Files.isRegularFile(p) ? p : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    public static String imageType(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(".png") ? "image/png" : name.endsWith(".gif") ? "image/gif"
+            : name.endsWith(".webp") ? "image/webp" : "image/jpeg";
     }
 
     private static void attack(ArrayNode out, String name, String toHit, String damage) {

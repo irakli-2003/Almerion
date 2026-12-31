@@ -1,5 +1,6 @@
 package com.dnd.web;
 
+import com.dnd.data.BattleTurns;
 import com.dnd.model.world.map.BeastToken;
 import com.dnd.model.world.map.CharacterVisibility;
 import com.dnd.model.world.map.GameMap;
@@ -9,15 +10,20 @@ import com.dnd.model.world.map.MapItemToken;
 import com.dnd.model.world.map.MapLayer;
 import com.dnd.model.world.map.MapObject;
 import com.dnd.model.world.map.MonsterToken;
+import com.dnd.model.world.map.MovementCalculator;
 import com.dnd.model.world.map.NpcToken;
 import com.dnd.model.world.map.PlayerToken;
 import com.dnd.model.world.map.SightRanges;
 import com.dnd.model.world.map.TerrainType;
+import com.dnd.model.world.map.TokenSupport;
+import com.dnd.web.CompanionWorld.Area;
 import com.dnd.web.CompanionWorld.Art;
 import com.dnd.web.CompanionWorld.Cell;
 import com.dnd.web.CompanionWorld.Frame;
 import com.dnd.web.CompanionWorld.Layer;
+import com.dnd.web.CompanionWorld.Square;
 import com.dnd.web.CompanionWorld.Token;
+import com.dnd.web.CompanionWorld.Turn;
 import com.dnd.web.CompanionWorld.Unavailable;
 import com.dnd.web.CompanionWorld.View;
 
@@ -53,6 +59,9 @@ public final class CompanionWorlds {
                                        Map<String, String> characterNames, Collection<String> characterIds,
                                        SightLookup sight) {
         String mapKey = map.getId() + "." + sceneId;
+        BattleTurns.View battle = BattleTurns.view(campaignRoot);
+        BattleTurns.Highlight mark = BattleTurns.highlight(campaignRoot, map.getId());
+        Area highlight = mark == null ? null : new Area(mark.x(), mark.y(), mark.width(), mark.height());
         Art art = new Art(campaignRoot, mapKey, layers(map));
         Map<String, View> views = new LinkedHashMap<>();
         if (map.getWidth() > CompanionWorld.MAX_CELLS_PER_SIDE || map.getHeight() > CompanionWorld.MAX_CELLS_PER_SIDE) {
@@ -68,12 +77,12 @@ public final class CompanionWorlds {
                 }
             }
         }
-        for (String id : characterIds) views.put(id, view(map, sceneId, mapKey, art, tokensByCharacter.get(id), sight));
+        for (String id : characterIds) views.put(id, view(map, sceneId, mapKey, art, tokensByCharacter.get(id), sight, battle, highlight));
         return new CompanionWorld(characterNames, views, art);
     }
 
     private static View view(GameMap map, String sceneId, String mapKey, Art art, List<PlayerToken> tokens,
-                             SightLookup lookup) {
+                             SightLookup lookup, BattleTurns.View battle, Area highlight) {
         if (tokens == null || tokens.isEmpty()) return new Unavailable("not_on_map");
         if (tokens.size() > 1) return new Unavailable("ambiguous_token");
         PlayerToken viewer = tokens.get(0);
@@ -103,7 +112,25 @@ public final class CompanionWorlds {
         List<CharacterVisibility.Shadow> shadows = sight.shadows().size() > CompanionWorld.MAX_SHADOWS
             ? sight.shadows().subList(0, CompanionWorld.MAX_SHADOWS) : sight.shadows();
         return new Frame(mapKey, StreamProjector.truncate(map.getName(), 100), map.getWidth(), map.getHeight(),
-            cells, visibleTokens, shadows);
+            cells, visibleTokens, shadows, turn(map, viewer, sight, battle, highlight));
+    }
+
+    private static Turn turn(GameMap map, PlayerToken viewer, CharacterVisibility.View sight, BattleTurns.View battle,
+                             Area highlight) {
+        BattleTurns.Hint hint = battle == null ? null : battle.forPlayer(viewer.getCharacter().getId());
+        // The battle may be on another map than the one being shared.
+        boolean here = map.getInitiativePosition() != null && viewer.getInstanceId() != null
+            && viewer.getInstanceId().equals(map.getInitiativePosition().actorId());
+        if (hint == null || hint.remaining() != 0 || !here) return new Turn(false, List.of(), highlight);
+        int[][] costs = MovementCalculator.reachableFrom(map, viewer, TokenSupport.combatOf(viewer).movementRemaining(),
+            (x, y) -> {
+                Integer dim = sight.dim().get(new CharacterVisibility.Cell(x, y));
+                return dim != null && dim < CharacterVisibility.DIM_LEVELS;
+            });
+        List<Square> range = new ArrayList<>();
+        for (int y = 0; y < costs.length; y++)
+            for (int x = 0; x < costs[y].length; x++) if (costs[y][x] > 0) range.add(new Square(x, y));
+        return new Turn(true, range, highlight);
     }
 
     static String kind(MapObject o) {

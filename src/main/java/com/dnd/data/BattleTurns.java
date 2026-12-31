@@ -15,8 +15,12 @@ public final class BattleTurns {
             return count == null ? null : new Hint(turn, count);
         }
     }
+    /** Squares the player whose turn it is points at; it lives only as long as that turn. */
+    public record Highlight(String turn, String mapId, int x, int y, int width, int height) { }
     private record Entry(Object source, View view) { }
     private static final Map<Path, Entry> ACTIVE = new ConcurrentHashMap<>();
+    private static final Map<Path, Highlight> HIGHLIGHTS = new ConcurrentHashMap<>();
+    private static final Map<Object, Runnable> HIGHLIGHT_LISTENERS = new ConcurrentHashMap<>();
 
     private BattleTurns() { }
 
@@ -34,6 +38,40 @@ public final class BattleTurns {
         Path key = key(campaign);
         Entry current = ACTIVE.get(key);
         return current != null && current.source() == source && ACTIVE.remove(key, current);
+    }
+
+    /** The current turn's highlight on this map, or null. */
+    public static Highlight highlight(Path campaign, String mapId) {
+        View view = view(campaign);
+        Highlight mark = view == null ? null : HIGHLIGHTS.get(key(campaign));
+        return mark != null && mark.turn().equals(view.turn()) && mark.mapId().equals(mapId) ? mark : null;
+    }
+
+    /** Marks squares for the player whose turn it is; false when it isn't their turn. */
+    public static boolean highlight(Path campaign, String player, String mapId, int x, int y, int width, int height) {
+        View view = playing(campaign, player);
+        if (view == null) return false;
+        HIGHLIGHTS.put(key(campaign), new Highlight(view.turn(), mapId, x, y, width, height));
+        HIGHLIGHT_LISTENERS.values().forEach(Runnable::run);
+        return true;
+    }
+
+    /** Removes the highlight of the player whose turn it is; false when it isn't their turn. */
+    public static boolean clearHighlight(Path campaign, String player) {
+        if (playing(campaign, player) == null) return false;
+        HIGHLIGHTS.remove(key(campaign));
+        HIGHLIGHT_LISTENERS.values().forEach(Runnable::run);
+        return true;
+    }
+
+    /** {@code listener} may run on any thread. */
+    public static void listenHighlights(Object owner, Runnable listener) { HIGHLIGHT_LISTENERS.put(owner, listener); }
+    public static void unlistenHighlights(Object owner) { HIGHLIGHT_LISTENERS.remove(owner); }
+
+    private static View playing(Path campaign, String player) {
+        View view = view(campaign);
+        Hint hint = view == null ? null : view.forPlayer(player);
+        return hint != null && hint.remaining() == 0 ? view : null;
     }
 
     public static String newTurn() { return UUID.randomUUID().toString(); }

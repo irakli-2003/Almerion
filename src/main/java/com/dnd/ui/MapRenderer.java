@@ -57,6 +57,8 @@ public class MapRenderer {
          * {@code MovementCalculator.reachableFrom}, or null when no range is being shown.
          */
         public int[][] reachable;
+        /** Squares the player whose turn it is points at, or null. */
+        public com.dnd.data.BattleTurns.Highlight highlight;
     }
 
     public void render(Canvas canvas, GameMap map, Decorations decorations) {
@@ -72,6 +74,7 @@ public class MapRenderer {
         drawDrawings(gc, map);
         if (decorations != null && decorations.reachable != null) drawReachable(gc, map, decorations);
         if (decorations != null && decorations.rangeOrigin != null) drawRange(gc, decorations);
+        if (decorations != null && decorations.highlight != null) drawHighlight(gc, decorations.highlight);
         drawTokens(gc, map, decorations);
         drawWorldMarkers(gc, map);
     }
@@ -217,6 +220,15 @@ public class MapRenderer {
                 gc.strokeRect(x * cellSize + 0.5, y * cellSize + 0.5, cellSize - 1, cellSize - 1);
             }
         }
+    }
+
+    private void drawHighlight(GraphicsContext gc, com.dnd.data.BattleTurns.Highlight h) {
+        double x = h.x() * cellSize, y = h.y() * cellSize, w = h.width() * cellSize, t = h.height() * cellSize;
+        gc.setFill(Color.web("#ffd54f55"));
+        gc.fillRect(x, y, w, t);
+        gc.setStroke(Color.web("#ffd54f"));
+        gc.setLineWidth(3);
+        gc.strokeRect(x + 1.5, y + 1.5, w - 3, t - 3);
     }
 
     private void drawDrawings(GraphicsContext gc, GameMap map) {

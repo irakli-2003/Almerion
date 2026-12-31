@@ -93,6 +93,23 @@ public class LanSessionServerTest {
     }
 
     @Test
+    public void freeCharactersCanBeReadBeforeChoosingButTakenOnesCannot() throws Exception {
+        PlayerCharacter open = repos.players().getById("open");
+        open.setBackstory("Raised by smugglers.");
+        repos.players().save(open);
+        HttpResponse<String> sheet = get("/api/free?id=open");
+        assertEquals(200, sheet.statusCode());
+        assertTrue(sheet.body().contains("Raised by smugglers."));
+        assertEquals("password protected", 404, get("/api/free?id=hero").statusCode());
+        assertEquals(404, get("/portrait?free=hero").statusCode());
+
+        open.setOwnerUsername("bob");
+        repos.players().save(open);
+        assertEquals("linked to an account", 404, get("/api/free?id=open").statusCode());
+        for (JsonNode c : JsonMappers.create().readTree(get("/api/characters").body())) assertFalse(c.get("free").asBoolean());
+    }
+
+    @Test
     public void signInRules() throws Exception {
         assertEquals(403, login("hero", "nope").statusCode());
         assertEquals("no-password", JsonMappers.create().readTree(login("open", "").body()).get("result").asText());

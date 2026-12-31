@@ -80,6 +80,11 @@ Basics:
 | `GET /characters` | session | `{campaignId, characters:[{characterId, name, available}]}` |
 | `GET /characters/{characterId}/stream` | session | `text/event-stream` (see below) |
 | `GET /characters/{characterId}/poll[?cursor=<c>]` | session | `{cursor, events:[{event, data}]}` long poll (see *Long poll*) |
+| `POST /characters/{characterId}/highlight` | session, `Origin` | body `{x, y, width, height}` in cells; `204`. Replaces the turn's highlight; `409 not_your_turn` unless the latest view has `turn.yours` |
+| `DELETE /characters/{characterId}/highlight` | session, `Origin` | `204`, removes the highlight |
+| `GET /free-characters` | session without a character | `{characters:[{characterId, name, race, className, level}]}` (see *Free characters*) |
+| `GET /free-characters/{characterId}` | session without a character | Read-only sheet, same shape as the LAN sheet plus `description` and `backstory` |
+| `GET /free-characters/{characterId}/portrait` | session without a character | Image, at most 8 MiB |
 | `GET /characters/{characterId}/tiles/{x}/{y}.png` | session | 48×48 PNG of one **currently visible** cell, `Cache-Control: private, no-store` |
 
 **Login (nonce, no ID token).** Fixes a token-replay risk: a Firebase ID token is valid for the whole project, so a host that received one could replay it to another host or to the RTDB REST API for up to an hour.
@@ -118,7 +123,9 @@ A request that carries an `Authorization` header is rejected with `400 bad_reque
 | 401 | `unauthenticated` | No session token, or a bad or expired one |
 | 401 | `invalid_login` | Unknown, expired, replayed or mismatched nonce, or no matching login record |
 | 403 | `not_member`, `forbidden_origin` | Not a current member, or wrong origin |
-| 404 | `not_assigned`, `not_found` | No grant, or not visible |
+| 403 | `has_character` | Free characters are only for members without a character |
+| 404 | `not_assigned`, `not_found`, `not_available` | No grant, not visible, or the character is taken |
+| 409 | `not_your_turn` | Only the player whose turn it is may highlight |
 | 409 | `poll_busy` | Another poll on the same cursor is still waiting |
 | 410 | `stream_gone` | Unknown, expired, replaced or closed poll cursor; open a new one |
 | 413 | `payload_too_large` | Request body over 16 KiB |
@@ -157,6 +164,10 @@ data: {"reason":"revoked"}
 - `self` marks the viewer's own token.
 - Labels are up to 64 characters. Only player tokens carry a name; everything else carries a generic kind label. GM notes and hidden names are never sent.
 - Only visible cells and tokens on visible cells are sent.
+- `turn` is `{"yours": bool, "range": [x1,y1,x2,y2,…], "highlight": {x,y,width,height}|null}`. Snapshots always carry it (hosts before 1.5.9 omit it); a delta carries it only when it changed.
+  - `yours` is true while the viewer's character is the current combatant of the running battle on this map.
+  - `range` lists squares reachable with the remaining movement, and is empty unless `yours`. It is computed only across squares the viewer sees that are not fully dark (`d` < 8), so neither its shape nor its gaps reveal unseen walls or tokens.
+  - `highlight` is shown to every viewer, may cover squares they cannot see, and ends with the turn.
 
 **Ordering.**
 
@@ -179,6 +190,10 @@ data: {"reason":"revoked"}
 - **`closed` reasons:**
   - `revoked`, `membership` and `character` are final. Stop and show the message.
   - `expired`: renew the session, then reconnect.
+
+### Free characters
+
+A character is free when it has no linked account, no password (a password means the GM is keeping it for someone) and no web grant. Members with no character may read free sheets; once they have one, the routes answer `403 has_character`. GM notes are stored outside characters and are never part of a sheet.
 
 ### Long poll
 

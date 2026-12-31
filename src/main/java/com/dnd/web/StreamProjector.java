@@ -39,6 +39,7 @@ final class StreamProjector {
     private Map<Long, Cell> cells = Map.of();
     private Map<String, ObjectNode> tokens = Map.of();
     private ArrayNode shadows;
+    private ObjectNode turn;
     private final Map<String, String> tokenIds = new HashMap<>();
 
     StreamProjector(ObjectMapper json) { this.json = json; }
@@ -82,18 +83,23 @@ final class StreamProjector {
         tokens.keySet().forEach(id -> { if (!nextTokens.containsKey(id)) remove.add(id); });
         ArrayNode nextShadows = shadows(frame);
         boolean shadowsChanged = !nextShadows.equals(shadows);
-        int entries = reveal.size() + hide.size() + upsert.size() + remove.size() + (shadowsChanged ? 1 : 0);
+        ObjectNode nextTurn = turn(frame);
+        boolean turnChanged = !nextTurn.equals(turn);
+        int entries = reveal.size() + hide.size() + upsert.size() + remove.size() + (shadowsChanged ? 1 : 0)
+            + (turnChanged ? 1 : 0);
         if (entries == 0) return List.of();
         if (entries > MAX_DELTA_ENTRIES) return List.of(snapshot(frame, nextCells));
         cells = nextCells;
         tokens = nextTokens;
         shadows = nextShadows;
+        turn = nextTurn;
         ObjectNode data = header();
         data.set("reveal", reveal);
         data.set("hide", hide);
         data.set("upsert", upsert);
         data.set("remove", remove);
         if (shadowsChanged) data.set("shadows", nextShadows);
+        if (turnChanged) data.set("turn", nextTurn);
         return List.of(new Event("delta", data));
     }
 
@@ -101,6 +107,7 @@ final class StreamProjector {
         cells = nextCells;
         tokens = tokens(frame);
         shadows = shadows(frame);
+        turn = turn(frame);
         ObjectNode data = header();
         data.putObject("map").put("name", frame.mapName()).put("width", frame.width())
             .put("height", frame.height()).put("cellSize", CELL_SIZE);
@@ -109,7 +116,20 @@ final class StreamProjector {
         ArrayNode tokenArray = data.putArray("tokens");
         tokens.values().forEach(tokenArray::add);
         data.set("shadows", shadows);
+        data.set("turn", turn);
         return new Event("snapshot", data);
+    }
+
+    /** {@code range} is a flat [x1, y1, x2, y2, ...] list of squares. */
+    private ObjectNode turn(Frame frame) {
+        CompanionWorld.Turn t = frame.turn();
+        ObjectNode node = json.createObjectNode().put("yours", t.yours());
+        ArrayNode range = node.putArray("range");
+        for (CompanionWorld.Square s : t.range()) range.add(s.x()).add(s.y());
+        if (t.highlight() == null) node.putNull("highlight");
+        else node.putObject("highlight").put("x", t.highlight().x()).put("y", t.highlight().y())
+            .put("width", t.highlight().width()).put("height", t.highlight().height());
+        return node;
     }
 
     /** Each shadow is a flat [x1, y1, x2, y2, ...] list in cell units. */

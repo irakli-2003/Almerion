@@ -1,5 +1,6 @@
 package com.dnd.web;
 
+import com.dnd.lan.LanSheet;
 import com.dnd.web.CompanionMembership.Member;
 import com.dnd.web.CompanionWorld.Frame;
 import com.dnd.web.CompanionWorld.View;
@@ -18,6 +19,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -68,6 +71,8 @@ public final class CompanionServer implements AutoCloseable {
     static final long CHALLENGE_MILLIS = 60_000;
     static final long CLOCK_SKEW_MILLIS = 30_000;
     static final int MAX_CHALLENGES = 512;
+    static final int MAX_FREE_CHARACTERS = 200;
+    static final long MAX_PORTRAIT_BYTES = 8L << 20;
     /** The host serves data, never pages or scripts. */
     static final String CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     static final Set<String> CORS_METHODS = Set.of("GET", "POST", "DELETE");
@@ -77,6 +82,8 @@ public final class CompanionServer implements AutoCloseable {
     private static final Pattern STREAM = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/stream");
     private static final Pattern POLL = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/poll");
     private static final Pattern CURSOR = Pattern.compile("cursor=([A-Za-z0-9_-]{22,64})");
+    private static final Pattern HIGHLIGHT = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/highlight");
+    private static final Pattern FREE = Pattern.compile("/api/v1/free-characters/([A-Za-z0-9_-]{1,128})(/portrait)?");
     private static final Pattern TILE = Pattern.compile("/api/v1/characters/([A-Za-z0-9_-]{1,128})/tiles/(\\d{1,3})/(\\d{1,3})\\.png");
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -128,6 +135,7 @@ public final class CompanionServer implements AutoCloseable {
     private final AtomicBoolean evaluationPending = new AtomicBoolean();
     private final Object evaluation = new Object();
     private volatile String publicOrigin;
+    private volatile PlayerActions actions;
     private HttpServer server;
     private ExecutorService workers;
     private ScheduledExecutorService scheduler;
@@ -167,6 +175,23 @@ public final class CompanionServer implements AutoCloseable {
     }
 
     public String publicOrigin() { return publicOrigin; }
+
+    /** What players may do or read beyond watching the map. Called on request threads. */
+    public interface PlayerActions {
+        /** Points at squares, or clears the highlight when {@code area} is null; false when it isn't their turn. */
+        boolean highlight(String characterId, CompanionWorld.Area area);
+
+        /** Characters nobody has taken. */
+        List<FreeCharacter> freeCharacters();
+
+        Optional<ObjectNode> freeSheet(String characterId);
+
+        Optional<Path> freePortrait(String characterId);
+    }
+
+    public record FreeCharacter(String characterId, String name, String race, String className, int level) { }
+
+    public void setPlayerActions(PlayerActions actions) { this.actions = actions; }
 
     /** The one site allowed to call the API from a browser. */
     public String webOrigin() { return config.webOrigin(); }
@@ -296,7 +321,7 @@ public final class CompanionServer implements AutoCloseable {
         String ip = clientIp(exchange);
         // Live map traffic (long polls plus one request per tile image) is far busier than
         // sign-in traffic and must not be throttled into reconnect loops; it needs a session anyway.
-        if (!(path.startsWith("/api/v1/characters") ? liveLimit : apiLimit).take(ip)) throw rateLimited();
+        if (!(path.startsWith("/api/v1/characters") || path.startsWith("/api/v1/free-characters") ? liveLimit : apiLimit).take(ip)) throw rateLimited();
         if (path.equals("/api/v1/info") && method.equals("GET")) return sendJson(exchange, 200, info());
         if (path.equals("/api/v1/session/challenge")) {
             if (!method.equals("POST")) throw new HttpError(405, "bad_request", "Method not allowed.");
@@ -316,7 +341,12 @@ public final class CompanionServer implements AutoCloseable {
             }
             throw new HttpError(405, "bad_request", "Method not allowed.");
         }
+        Matcher highlight = HIGHLIGHT.matcher(path);
+        if (highlight.matches()) return highlight(exchange, method, highlight.group(1));
         if (!method.equals("GET")) throw new HttpError(405, "bad_request", "Method not allowed.");
+        if (path.equals("/api/v1/free-characters")) return sendJson(exchange, 200, freeCharacters(requireSession(exchange)));
+        Matcher free = FREE.matcher(path);
+        if (free.matches()) return freeCharacter(exchange, requireSession(exchange), free.group(1), free.group(2) != null);
         if (path.equals("/api/v1/characters")) return sendJson(exchange, 200, characters(requireSession(exchange)));
         Matcher stream = STREAM.matcher(path);
         if (stream.matches()) return stream(exchange, requireSession(exchange), stream.group(1));
@@ -439,6 +469,73 @@ public final class CompanionServer implements AutoCloseable {
                 .put("available", current.views().get(id) instanceof Frame);
         }
         return out;
+    }
+
+    private int highlight(HttpExchange exchange, String method, String publicId) throws IOException {
+        boolean clear = method.equals("DELETE");
+        if (!clear && !method.equals("POST")) throw new HttpError(405, "bad_request", "Method not allowed.");
+        byte[] raw = readBody(exchange);
+        String characterId = assignedCharacter(requireSession(exchange), publicId);
+        PlayerActions act = actions;
+        if (act == null || !(world.get().views().get(characterId) instanceof Frame frame) || !frame.turn().yours())
+            throw new HttpError(409, "not_your_turn", "You can highlight squares on your own turn.");
+        if (!act.highlight(characterId, clear ? null : area(raw, frame)))
+            throw new HttpError(409, "not_your_turn", "You can highlight squares on your own turn.");
+        return sendEmpty(exchange, 204);
+    }
+
+    private CompanionWorld.Area area(byte[] raw, Frame frame) {
+        JsonNode body;
+        try {
+            body = json.readTree(raw);
+        } catch (IOException e) {
+            throw new HttpError(400, "bad_request", "Malformed request.");
+        }
+        int[] v = new int[4];
+        String[] fields = {"x", "y", "width", "height"};
+        for (int i = 0; i < 4; i++) {
+            JsonNode n = body == null ? null : body.get(fields[i]);
+            if (n == null || !n.isInt()) throw new HttpError(400, "bad_request", "Expected {x, y, width, height}.");
+            v[i] = n.intValue();
+        }
+        if (v[0] < 0 || v[1] < 0 || v[2] < 1 || v[3] < 1 || v[2] > frame.width() - v[0] || v[3] > frame.height() - v[1])
+            throw new HttpError(400, "bad_request", "Those squares are off the map.");
+        return new CompanionWorld.Area(v[0], v[1], v[2], v[3]);
+    }
+
+    /** Free characters are only for members still waiting for one, so nobody reads sheets out of curiosity later. */
+    private PlayerActions browsing(Session session) {
+        if (!assignments.charactersOf(session.accountKey, session.epoch).isEmpty())
+            throw new HttpError(403, "has_character", "You already have a character in this campaign.");
+        PlayerActions act = actions;
+        if (act == null) throw new HttpError(404, "not_found", "Not found.");
+        return act;
+    }
+
+    private ObjectNode freeCharacters(Session session) {
+        ObjectNode out = json.createObjectNode();
+        ArrayNode list = out.putArray("characters");
+        for (FreeCharacter c : browsing(session).freeCharacters()) {
+            if (list.size() >= MAX_FREE_CHARACTERS) break;
+            CompanionWorld.publicId(c.characterId()).ifPresent(id -> list.addObject().put("characterId", id)
+                .put("name", StreamProjector.truncate(c.name(), 100)).put("race", StreamProjector.truncate(c.race(), 100))
+                .put("className", StreamProjector.truncate(c.className(), 100)).put("level", c.level()));
+        }
+        return out;
+    }
+
+    private int freeCharacter(HttpExchange exchange, Session session, String publicId, boolean portrait) throws IOException {
+        PlayerActions act = browsing(session);
+        HttpError gone = new HttpError(404, "not_available", "That character isn't available.");
+        String id = CompanionWorld.characterId(publicId).orElseThrow(() -> gone);
+        if (!portrait) return sendJson(exchange, 200, act.freeSheet(id).orElseThrow(() -> gone));
+        Path file = act.freePortrait(id).orElseThrow(() -> gone);
+        if (Files.size(file) > MAX_PORTRAIT_BYTES) throw gone;
+        byte[] image = Files.readAllBytes(file);
+        exchange.getResponseHeaders().set("Content-Type", LanSheet.imageType(file));
+        exchange.sendResponseHeaders(200, image.length);
+        exchange.getResponseBody().write(image);
+        return 200;
     }
 
     private String assignedCharacter(Session session, String publicId) {
